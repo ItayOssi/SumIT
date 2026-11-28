@@ -25,8 +25,8 @@ for (const file of jsFiles) {
 }
 
 const { Host } = require('../lib/host');
-if (Host.modules.length !== 38) {
-  console.error(`Expected 38 Host modules, loaded ${Host.modules.length}`);
+if (Host.modules.length !== 39) {
+  console.error(`Expected 39 Host modules, loaded ${Host.modules.length}`);
   process.exit(1);
 }
 

@@ -228,6 +228,7 @@
     importantDates: [{ date: '2026-12-10', what: 'בוחן אמצע' }, { date: '2027-02-01', what: 'מועד א' }], tips: ['המרצה אוהב לשאול על התכנסות אינטגרלים מוכללים', 'בתרגילים - חובה לנמק כל מעבר'] };
 
   window.DemoEmit = emit;
+  const DEMO_EXPLAINER = {"title": "חוק אום", "style": "board", "scenes": [{"layout": "title", "head": "חוק אום", "sub": "למה הזרם גדל כשהמתח גדל, ומה הנגד עושה", "say": "בסרטון הזה נבין את חוק אום: הקשר בין מתח, זרם והתנגדות, ולמה הוא הבסיס לכל ניתוח של מעגל."}, {"layout": "diagram", "head": "מה קורה בתוך המעגל", "shapes": [{"type": "box", "at": [3, 4.5], "size": [3, 1.6], "text": "מקור מתח V"}, {"type": "arrow", "from": [4.6, 4.5], "to": [10.4, 4.5], "text": "זרם I", "color": "yellow"}, {"type": "box", "at": [12.5, 4.5], "size": [3, 1.6], "text": "נגד R", "color": "cyan"}], "say": "המקור דוחף את המטענים, הזרם זורם דרך החוט, והנגד מאט אותם. ככל שהנגד גדול יותר, פחות זרם עובר."}, {"layout": "formula", "head": "הנוסחה", "formulas": [{"tex": "V = I \\cdot R", "note": "מתח שווה זרם כפול התנגדות"}, {"tex": "I = \\frac{V}{R}", "note": "ומכאן: הזרם הוא המתח חלקי ההתנגדות"}], "say": "חוק אום אומר שהמתח שווה לזרם כפול ההתנגדות. אם נחלק בהתנגדות, נקבל שהזרם הוא המתח חלקי ההתנגדות."}, {"layout": "plot", "head": "הזרם כפונקציה של המתח", "plot": {"x": [0, 12], "xLabel": "V", "yLabel": "I", "curves": [{"expr": "x/R", "label": "I = V/R", "color": "yellow"}], "param": {"name": "R", "from": 2, "to": 6, "label": "R"}}, "points": ["קו ישר: היחס קבוע", "נגד גדול, שיפוע קטן"], "say": "בגרף של זרם מול מתח מקבלים קו ישר. כשמגדילים את ההתנגדות, השיפוע קטן, כלומר אותו מתח נותן פחות זרם."}, {"layout": "steps", "head": "דוגמה", "steps": [{"text": "נתון מקור של 12 וולט ונגד של 4 אוהם", "tex": "V = 12\\text{ V},\\; R = 4\\,\\Omega"}, {"text": "מציבים בנוסחה", "tex": "I = \\frac{12}{4}"}, {"text": "והזרם הוא", "tex": "I = 3\\text{ A}"}], "say": "נניח מקור של שתים עשרה וולט ונגד של ארבעה אוהם. מציבים: שתים עשרה חלקי ארבע, ומקבלים זרם של שלושה אמפר."}, {"layout": "points", "head": "לסיכום", "points": ["$V = IR$ קושר מתח, זרם והתנגדות", "מתח גדול יותר: זרם גדול יותר", "נגד גדול יותר: זרם קטן יותר"], "say": "לסיכום: מתח, זרם והתנגדות קשורים בנוסחה אחת. יותר מתח נותן יותר זרם, ויותר התנגדות נותנת פחות זרם."}]};
   let demoSettings = null;
   window.DemoHost = {
     addEventListener: (t, fn) => listeners.push(fn),
@@ -341,6 +342,20 @@
           break;
         }
         case 'quizAttempt': break;
+        case 'explainer': {
+          // "סרטון הסבר": a script with no narration (the page times each scene by its text), and no saved videos.
+          if (m.op === 'ping') { emit({ type: 'explainer', op: 'ready', available: true, voice: 'gemini' }, 300); break; }
+          if (m.op === 'list') { emit({ type: 'explainer', op: 'list', course: m.course, num: m.num, items: window.DemoVideos || [], hasSummary: true, suggest: ['חוק אום', 'חוקי קירכהוף', 'נגדים בטור ובמקביל', 'מחלק מתח'] }, 250); break; }
+          if (m.op === 'make' || m.op === 'open') {
+            const video = JSON.parse(JSON.stringify(DEMO_EXPLAINER)); if (m.op === 'make' && m.principle) video.title = m.principle;
+            if (m.op === 'make') { emit({ type: 'explainer', op: 'progress', requestId: m.requestId, step: 1, steps: 3, text: 'כותב את התסריט…' }, 200); emit({ type: 'explainer', op: 'progress', requestId: m.requestId, step: 2, steps: 3, text: 'מקליט את הקריינות…' }, 1000); }
+            emit({ type: 'explainer', op: 'video', requestId: m.requestId, id: 'demo00000001', course: m.course, num: m.num, video, audio: '', voice: '', fresh: m.op === 'make', mp4: '' }, m.op === 'make' ? 1800 : 300);
+            window.DemoVideos = [{ id: 'demo00000001', title: video.title, principle: video.title, made: new Date().toISOString(), duration: 52, voice: '', mp4: '' }];
+            break;
+          }
+          if (m.op === 'saveVideo') { emit({ type: 'explainer', op: 'saved', id: m.id, path: 'D:\\HIT\\סרטוני הסבר\\' + 'demo.mp4' }, 200); emit({ type: 'toast', text: 'הסרטון נשמר (' + Math.round(m.data.length / 1024) + ' KB)' }, 250); }
+          break;
+        }
         case 'flashcards': {
           ['מחלץ נוסחאות והגדרות', 'כותב שאלות', 'בודק מול הסיכום'].forEach((text, i) => emit({ type: 'flashcardsProgress', requestId: m.requestId, step: i + 1, steps: 3, text }, 200 + i * 400));
           emit({ type: 'flashcardsResult', requestId: m.requestId, cards: [

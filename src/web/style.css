@@ -2366,9 +2366,9 @@ body.poster-splash .splash .track i { background: linear-gradient(90deg, #ff7eb6
 .summary-presets .preset-row { display: flex; align-items: baseline; gap: 10px; }
 .summary-presets .preset-group { flex: none; width: 52px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .summary-presets .preset-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.summary-presets .preset { font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
-.summary-presets .preset:hover { border-color: var(--accent); }
-.summary-presets .preset[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
+.summary-presets .preset, .explainer-dialog .preset { font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.summary-presets .preset:hover, .explainer-dialog .preset:hover { border-color: var(--accent); }
+.summary-presets .preset[aria-pressed="true"], .explainer-dialog .preset[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 /* "סיכום נוסף" in the summary dialog: another summary of the lecture, with its own name and notes, next to the main one. */
 .summary-extra { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .summary-extra label.check { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; cursor: pointer; }
@@ -2435,3 +2435,37 @@ body.poster-splash .splash .track i { background: linear-gradient(90deg, #ff7eb6
 @keyframes roundIn { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .round-card, .round-end, .round-prog i, .round-btn { animation: none; transition: none; } }
 @media (max-width: 640px) { .exam-row { flex-wrap: wrap; } .exam-acts { width: 100%; } }
+
+/* "סרטון הסבר" (macOS): the dialog, the player and the list of a lecture's videos */
+.explainer-dialog { width: min(960px, 94vw); max-height: 94vh; border: 1px solid var(--border); border-radius: 22px; padding: 22px 24px; color: var(--text); background: var(--surface); box-shadow: var(--shadow-lg); overflow: auto; }
+.explainer-dialog::backdrop { background: rgba(0, 0, 0, .6); }
+.ex-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.ex-head h2 { margin: 0; font: 700 21px/1.2 var(--font-display); }
+.ex-badge { font-size: 26px; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: var(--surface-2); }
+.ex-lede { margin: 6px 0 14px; line-height: 1.65; }
+.ex-field { display: grid; gap: 6px; font-weight: 600; }
+.ex-field input { font: inherit; font-weight: 400; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.ex-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.ex-chips:empty { display: none; }
+.ex-style { display: flex; align-items: center; gap: 6px; margin: 12px 0; }
+.ex-error { color: var(--danger, #c0392b); margin: 8px 0; }
+.ex-progress { display: flex; align-items: center; gap: 12px; margin: 14px 0 4px; color: var(--muted); }
+.ex-bar { flex: 1; height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.ex-bar i { display: block; height: 100%; width: 5%; border-radius: inherit; background: var(--accent); transition: width .6s ease; }
+.ex-list h3 { margin: 22px 0 8px; font: 700 15px var(--font-display); }
+.ex-item { display: flex; align-items: center; gap: 6px; }
+.ex-item + .ex-item { margin-top: 6px; }
+.ex-open { flex: 1; display: flex; align-items: center; gap: 10px; text-align: start; height: auto; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.ex-open b, .ex-open small { display: block; }
+.ex-stage { position: relative; border-radius: 16px; overflow: hidden; background: #111; aspect-ratio: 16 / 9; }
+.ex-stage canvas { display: block; width: 100%; height: 100%; cursor: pointer; }
+.ex-big-play { position: absolute; inset: 0; margin: auto; width: 84px; height: 84px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .55); color: #fff; display: grid; place-items: center; backdrop-filter: blur(6px); }
+.ex-big-play svg { width: 36px; height: 36px; }
+.ex-big-play[hidden] { display: none; }
+.ex-controls { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; direction: ltr; }
+.ex-controls input[type=range] { flex: 1; accent-color: var(--accent); }
+.ex-controls .check { direction: rtl; white-space: nowrap; }
+.ex-time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 92px; text-align: center; }
+.ex-actions { gap: 8px; margin-top: 8px; }
+.ex-note { margin: 8px 0 0; font-size: 13px; }
+@media (max-width: 640px) { .explainer-dialog { padding: 16px; } }

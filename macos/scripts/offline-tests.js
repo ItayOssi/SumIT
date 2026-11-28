@@ -241,6 +241,7 @@ async function run() {
 
     // 6f2. "המחשה חזותית": the spec, the sandboxed frame and the request from the summary page
     await runVisualTests(app, root, check);
+    await runExplainerTests(app, root, check);
 
     // 6f3. Sync with Google Drive: the rules, sign-in and two computers, through a fake Google
     await runDriveTests(app, root, check);
@@ -3480,5 +3481,144 @@ async function runMoodleNewsTests(app, root, check) {
   } finally {
     app.demo = saved.demo; app.LoadMeta = saved.meta; app.WithMoodleQuiet = saved.quiet; app.EvalAsync = saved.evalA;
     app.lastCourses = saved.courses; app.Send = saved.send; app.NewsAskAi = saved.ai; app.newsPath = saved.path;
+  }
+}
+
+// "סרטון הסבר": the script, its formulas, the narration cut into scenes, and the host's flow, with a fake AI, a fake
+// Gemini voice and a fake `say`, so nothing reaches the real services.
+async function runExplainerTests(app, root, check) {
+  const Core = require(path.join(platform.WebDir, 'explainer-core.js'));
+  const E = require('../lib/modules/explainer');
+  const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+  const demo = () => JSON.parse(JSON.stringify(E.DemoScript));
+
+  const v = Core.timeline(Core.normalize(demo()));
+  check('explainer: the demo script passes, and each scene gets a time after the one before it',
+    v.scenes.length === 6 && v.scenes.every((s, i) => s.t1 > s.t0 && (i === 0 || s.t0 === v.scenes[i - 1].t1)) && v.duration > v.scenes[5].t1);
+  const bad = (fn) => { const d = demo(); fn(d); return throws(() => Core.normalize(d)); };
+  check('explainer: an unknown layout, a broken expression, an unknown shape or a scene with no narration is refused',
+    bad(d => { d.scenes[1].layout = 'video'; }) && bad(d => { d.scenes[3].plot.curves[0].expr = 'alert(1)'; }) && bad(d => { d.scenes[1].shapes[0].type = 'img'; })
+      && bad(d => { d.scenes[2].say = ''; }) && bad(d => { d.scenes[2].formulas[0].tex = '\\frac{V'; }) && bad(d => { d.scenes = d.scenes.slice(0, 2); })
+      && bad(d => { d.scenes = d.scenes.concat(d.scenes.slice(1, 4)); d.scenes.forEach(s => { s.say = 'מילה '.repeat(84); }); }));
+  const spoken = Core.normalize(Object.assign(demo(), { scenes: demo().scenes.map((s, i) => i === 2 ? Object.assign({}, s, { say: 'לפי $V = \\frac{I}{R}$ <b>זה</b> נכון' }) : s) }));
+  check('explainer: the narration has no LaTeX or markup in it', !/[$\\<>{}]/.test(spoken.scenes[2].say) && spoken.scenes[2].say.includes('נכון'));
+  const tex = Core.parseTex('\\frac{a^2}{b_1} + \\sqrt{x}\\cdot\\vec{F} - \\int_0^1 \\alpha\\, dx \\unknowncmd');
+  check('explainer: the formulas read fractions, roots, scripts, vectors and Greek letters, and an unknown command is only shown',
+    tex.items[0].t === 'frac' && tex.items[0].a.items[0].t === 'sup' && tex.items.some(n => n.t === 'sqrt') && tex.items.some(n => n.t === 'acc')
+      && JSON.stringify(tex).includes('α') && tex.items[tex.items.length - 1].v === 'unknowncmd' && throws(() => Core.parseTex('a}')));
+
+  // A narration of three parts, with pauses at 2.0–2.6 s and 5.0–5.6 s, cut where the text alone would put the cut a little off.
+  const rate = 24000, tone = (sec) => { const b = Buffer.alloc(Math.round(rate * sec) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(Math.sin(i / 7) * 9000), i * 2); return b; };
+  const quiet = (sec) => Buffer.alloc(Math.round(rate * sec) * 2);
+  const pcm = Buffer.concat([tone(2), quiet(0.6), tone(2.4), quiet(0.6), tone(2)]);
+  const ends = E.SplitScenes(pcm, rate, [26, 24, 22]);
+  check('explainer: the narration is cut into scenes in the middle of the pauses near where the text says',
+    ends.length === 3 && Math.abs(ends[0] - 2.3) < 0.15 && Math.abs(ends[1] - 5.3) < 0.15 && Math.abs(ends[2] - 7.6) < 0.01);
+  const wav = E.WavFromPcm(pcm, rate), back = E.PcmFromWav(wav);
+  check('explainer: a WAV is written and read back the same', back && back.rate === rate && back.pcm.equals(pcm) && E.PcmFromWav(Buffer.from('not a wav')) === null);
+
+  // The host: a course with a summary, a fake AI for the script and a fake Gemini voice.
+  const tts = { calls: [], mode: 'ok' };
+  tts.server = http.createServer((req, res) => {
+    let body = ''; req.on('data', d => { body += d; });
+    req.on('end', () => {
+      const j = JSON.parse(body || '{}');
+      tts.calls.push({ url: req.url, key: req.headers['x-goog-api-key'], body: j });
+      if (tts.mode === 'limit') { res.writeHead(429); res.end('{"error":{"message":"quota"}}'); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: Buffer.concat([tone(3), quiet(0.6), tone(3), quiet(0.6), tone(3), quiet(0.6), tone(3), quiet(0.6), tone(3), quiet(0.6), tone(3)]).toString('base64') } }] } }] }));
+    });
+  });
+  await new Promise(r => tts.server.listen(0, '127.0.0.1', r));
+  // A fake `say`: a WAV of a tenth of a second for every 4 letters of the text.
+  const sayDir = path.join(root, 'say-fake'); mkdirp(sayDir);
+  const fakeSay = path.join(sayDir, 'say');
+  writeText(fakeSay, `#!/usr/bin/env node
+const fs = require('fs'); const a = process.argv.slice(2);
+const text = fs.readFileSync(a[a.indexOf('-f') + 1], 'utf8'), out = a[a.indexOf('-o') + 1];
+if (!a.includes('Carmit') || !a.includes('--data-format=LEI16@24000')) process.exit(3);
+const n = Math.round(24000 * text.length / 40) * 2, h = Buffer.alloc(44);
+h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40);
+fs.writeFileSync(out, Buffer.concat([h, Buffer.alloc(n)]));
+`);
+  fs.chmodSync(fakeSay, 0o755);
+
+  const saved = { root: app.settings.studyRoot, demo: app.demo, ask: app.SummaryGemini, send: app.Send, toast: app.Toast, key: app.settings.geminiKey, url: process.env.SUMIT_GEMINI_URL, say: process.env.SUMIT_SAY };
+  const sent = [], asks = [];
+  try {
+    app.demo = false;
+    app.Send = (m) => sent.push(m); app.Toast = () => { };
+    app.settings.studyRoot = path.join(root, 'explainer-courses');
+    process.env.SUMIT_GEMINI_URL = 'http://127.0.0.1:' + tts.server.address().port;
+    process.env.SUMIT_SAY = fakeSay;
+    app.settings.geminiKey = Protect('tts-key');
+    const course = 'מעגלים חשמליים';
+    const page = app.StudyPagePath(course, 3);
+    mkdirp(path.dirname(page));
+    writeText(page, '<html><body><h2>1. חוק אום</h2><p>המתח שווה לזרם כפול ההתנגדות: $V=IR$.</p><h2>שיעורי בית</h2><h3>חוקי קירכהוף</h3><script>alert(1)</script></body></html>');
+    const msgs = (op) => sent.filter(m => m.type === 'explainer' && m.op === op);
+    let answers = ['זה לא JSON', JSON.stringify(demo())];
+    app.SummaryGemini = async (system, messages, img, extra, onChunk, opts) => { asks.push({ system, messages, opts }); return { Provider: 'gemini', Error: false, Text: answers.shift() }; };
+
+    await app.ExplainerHandle({ op: 'ping' });
+    check('explainer: the host answers, with Gemini\'s voice when there is a key', msgs('ready')[0] && msgs('ready')[0].available && msgs('ready')[0].voice === 'gemini');
+    await app.ExplainerHandle({ op: 'list', course, num: 3 });
+    const l0 = msgs('list').pop();
+    check('explainer: ideas for the field come from the summary\'s titles, without homework', l0 && l0.hasSummary && l0.items.length === 0 && l0.suggest.includes('חוק אום') && l0.suggest.includes('חוקי קירכהוף') && !l0.suggest.some(s => /שיעורי בית/.test(s)));
+
+    await app.ExplainerHandle({ op: 'make', requestId: 'r1', course, num: 3, principle: 'חוק אום', style: 'light' });
+    const made = msgs('video').pop();
+    check('explainer: the AI gets the principle and the summary as text, and a script that is not JSON goes back once with the reason',
+      asks.length === 2 && asks[0].system === E.System && asks[0].messages[0][1].includes('חוק אום') && asks[0].messages[0][1].includes('V=IR') && !asks[0].messages[0][1].includes('alert(1)')
+        && /לא עבר בדיקה/.test(asks[1].messages[2][1]) && asks[0].opts.maxTokens >= 4000);
+    const call = tts.calls[0] || { body: {} };
+    const ttsText = JSON.stringify(call.body.contents || '');
+    check('explainer: the narration is one call to Gemini\'s voice, with the key, the narration of every scene and no LaTeX',
+      tts.calls.length === 1 && /-tts:generateContent$/.test(call.url) && call.key === 'tts-key' && call.body.generationConfig.responseModalities[0] === 'AUDIO'
+        && !!call.body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName && E.DemoScript.scenes.every(s => ttsText.includes(s.say.slice(0, 20))) && !ttsText.includes('\\frac'));
+    check('explainer: the video comes back with the style asked for, scenes at the pauses of the narration, and the audio as WAV',
+      made && made.requestId === 'r1' && made.fresh && made.voice === 'gemini' && made.video.style === 'light' && made.audio.startsWith('UklGR')
+        && Math.abs(made.video.scenes[0].t1 - 3.3) < 0.15 && Math.abs(made.video.scenes[1].t1 - 6.9) < 0.15 && msgs('progress').length === 3);
+    const dataDir = path.join(app.LectureDir(course, 3), 'סרטוני הסבר', '.sumit-video');
+    check('explainer: the script and the narration are kept next to the lecture', made && fileExists(path.join(dataDir, made.id + '.json')) && fileExists(path.join(dataDir, made.id + '.wav')));
+
+    // No voice from Gemini (a quota): the Mac reads each scene, and each scene ends exactly where its text does.
+    tts.mode = 'limit'; answers = [JSON.stringify(demo())];
+    await app.ExplainerHandle({ op: 'make', requestId: 'r2', course, num: 3, principle: 'חוק אום' });
+    const mac = msgs('video').pop();
+    const expect0 = Math.round(24000 * E.DemoScript.scenes[0].say.length / 40) / 24000 + 0.35;
+    check('explainer: when Gemini\'s voice can\'t, the Mac\'s Hebrew voice reads each scene', mac && mac.requestId === 'r2' && mac.voice === 'mac' && Math.abs(mac.video.scenes[0].t1 - expect0) < 0.01);
+
+    // The MP4 the page recorded.
+    const mp4 = new Uint8Array(4096).fill(7);
+    await app.ExplainerHandle({ op: 'saveVideo', course, num: 3, id: made.id, mime: 'video/mp4', data: mp4 });
+    const savedMsg = msgs('saved').pop();
+    check('explainer: the recorded MP4 is saved in "סרטוני הסבר" of the lecture, named by the video',
+      savedMsg && savedMsg.path.endsWith('.mp4') && IsInside(savedMsg.path, path.join(app.LectureDir(course, 3), 'סרטוני הסבר')) && fs.readFileSync(savedMsg.path).length === 4096 && savedMsg.name.includes('הרצאה 3'));
+    const before = msgs('error').length;
+    await app.ExplainerHandle({ op: 'saveVideo', course, num: 3, id: made.id, mime: 'text/html', data: mp4 });
+    await app.ExplainerHandle({ op: 'saveVideo', course, num: 3, id: '../../x', mime: 'video/mp4', data: mp4 });
+    await app.ExplainerHandle({ op: 'saveVideo', course, num: 3, id: made.id, mime: 'video/mp4', data: 'abc' });
+    await app.ExplainerHandle({ op: 'list', course: '../..', num: 3 });
+    check('explainer: another file type, a strange id, data that is not a recording or a course outside the folder is refused', msgs('error').length === before + 4);
+
+    await app.ExplainerHandle({ op: 'list', course, num: 3 });
+    const l1 = msgs('list').pop();
+    check('explainer: the list has both videos, the one saved as MP4 with its file', l1.items.length === 2 && l1.items.some(x => x.id === made.id && x.mp4 === savedMsg.path));
+    await app.ExplainerHandle({ op: 'delete', course, num: 3, id: made.id });
+    check('explainer: deleting a video removes its script, its narration and its MP4',
+      !fileExists(path.join(dataDir, made.id + '.json')) && !fileExists(path.join(dataDir, made.id + '.wav')) && !fileExists(savedMsg.path) && msgs('list').pop().items.length === 1);
+
+    fs.rmSync(page);
+    await app.ExplainerHandle({ op: 'make', requestId: 'r3', course, num: 3, principle: 'חוק אום' });
+    check('explainer: a lecture with no summary gets no video', /סיכום/.test((msgs('error').pop() || {}).text || '') && asks.length === 3);
+  } finally {
+    Object.assign(app, { demo: saved.demo, SummaryGemini: saved.ask, Send: saved.send, Toast: saved.toast });
+    app.settings.studyRoot = saved.root;
+    if (saved.key === undefined) delete app.settings.geminiKey; else app.settings.geminiKey = saved.key;
+    if (saved.url === undefined) delete process.env.SUMIT_GEMINI_URL; else process.env.SUMIT_GEMINI_URL = saved.url;
+    if (saved.say === undefined) delete process.env.SUMIT_SAY; else process.env.SUMIT_SAY = saved.say;
+    tts.server.close();
   }
 }

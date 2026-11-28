@@ -1583,6 +1583,7 @@ function fillLecture(el, s) {
     // The summary opens inside the app (with the chat next to it for questions); the PDF is a file in the lecture's folder.
     btn('book', 'פתח את הסיכום', 'primary', () => openViewer(L.studyPage || L.lecturePdf, `הרצאה ${s.num} · סיכום`, L.lecturePdf, s.num));
     if (L.lecturePdf) btn('file', 'פתח כ-PDF', 'soft', () => send({ type: 'openPath', path: L.lecturePdf }));
+    if (typeof explainerButton === 'function') explainerButton(btn, course, s, L);   // "סרטון הסבר" (macOS)
     btn('sparkles', 'עדכן סיכום אם החומר השתנה', 'soft', () => requestLectureSummary(course, s), s.busy);
     // Another AI (ChatGPT / Gemini on the student's account) checks every solution in the summary and adds its notes at the end.
     if (helpersConnected()) btn('check', 'בדיקה שנייה עם AI נוסף', 'soft', () => send({ type: 'secondOpinion', course: course.name, num: s.num }), s.busy);
@@ -2237,6 +2238,7 @@ function askOptionalFeatures() {
   if (!S.ticketAsked && typeof ticketRender === 'function') { S.ticketAsked = true; send({ type: 'ticketPing' }); }
   if (!S.liveAsked && typeof askLive === 'function') { S.liveAsked = true; askLive(); }
   if (!S.newsAsked && typeof askNews === 'function') { S.newsAsked = true; askNews(); }
+  if (!S.explainerAsked && typeof askExplainer === 'function') { S.explainerAsked = true; askExplainer(); }
 }
 window.addEventListener('load', askOptionalFeatures);
 
@@ -2466,6 +2468,7 @@ function onMessage(m) {
     case 'board': if (typeof boardEvent === 'function') boardEvent(m); break;
     case 'live': if (typeof liveEvent === 'function') liveEvent(m); break;
     case 'news': if (typeof newsEvent === 'function') newsEvent(m); break;
+    case 'explainer': if (typeof explainerEvent === 'function') explainerEvent(m); break;
     case 'trackReady': case 'trackState': case 'trackStrategy': case 'icloudExport': case 'trackRoutineScan': case 'trackRatings': case 'trackWizard': case 'trackTasks': case 'trackTopics': case 'calSync': trackEvent(m); break;
     case 'flashcardsProgress': case 'flashcardsResult': flashcardsEvent(m); break;
     case 'quizProgress': case 'quizResult': quizEvent(m); break;
