@@ -41,21 +41,59 @@ partial class HitStudent
         string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"agy\bin\agy.exe");
         return File.Exists(own) ? own : FindOnPath("agy.exe");
     }
-    string AgyModel
+    // The models Antigravity offers change names between versions (gemini-3.8-flash became gemini-4-hydrogen), so the
+    // default list is only a preference: AgyModelList keeps the ones `agy models` lists, and a name saved by an older
+    // version is read as its counterpart today.
+    const string AgyDefault = "gemini-4-hydrogen-low";
+    static readonly string[] AgyPreferred = { "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "claude-sonnet-5-5-low", "gemini-4-neon-low" };
+    static readonly Regex AgyUnknownModel = new Regex("invalid model selection|not recognized as a known model", RegexOptions.IgnoreCase);
+    List<string> agyModels;
+
+    internal static string AgyCurrentName(string m)
     {
-        get
-        {
-            string m = Str(settings, "geminiModel").Trim();
-            var valid = new HashSet<string> { "gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high", "claude-sonnet-5-5-low", "gemini-4-argon-low", "gemini-4-argon-medium" };
-            return (!string.IsNullOrEmpty(m) && valid.Contains(m)) ? m : "gemini-3.8-flash-low";
-        }
+        m = (m ?? "").Trim();
+        var old = Regex.Match(m, @"^gemini-3\.8-flash-(low|medium|high)$");
+        if (old.Success) return "gemini-4-hydrogen-" + old.Groups[1].Value;
+        if (Regex.IsMatch(m, @"^gemini-4-argon-(low|medium)$")) return "gemini-4-neon-" + m.Substring(m.LastIndexOf('-') + 1);
+        return Regex.IsMatch(m, @"^[a-z0-9][a-z0-9.-]{2,60}$") ? m : "";
     }
 
-    List<string> AgyModelCandidates()
+    // The ids in the output of `agy models` ("<id>\t<name>" lines).
+    internal static List<string> AgyModelsFromOutput(string stdout)
     {
-        var list = new List<string> { AgyModel, "gemini-3.8-flash-low", "gemini-3.8-flash-medium", "claude-sonnet-5-5-low", "gemini-3.8-flash-high", "gemini-4-argon-low" };
-        return list.Distinct().ToList();
+        return (stdout ?? "").Split('\n').Select(l => l.Split('\t')[0].Trim())
+            .Where(id => Regex.IsMatch(id, @"^[a-z0-9][a-z0-9.-]{2,60}$") && id.Contains("-")).ToList();
     }
+
+    // The candidates that are offered (all of them when the list is unknown); when none is, the first Gemini model of low
+    // effort that is offered, else the first one offered. With fast, a medium or high effort becomes low.
+    internal static List<string> PickAgyModels(IEnumerable<string> candidates, List<string> available, bool fast)
+    {
+        var list = candidates.Where(m => !string.IsNullOrEmpty(m)).Select(m => fast ? Regex.Replace(m, "-(medium|high|xhigh|max)$", "-low") : m).Distinct().ToList();
+        if (available == null || available.Count == 0) return list;
+        list = list.Where(available.Contains).ToList();
+        if (list.Count > 0) return list;
+        string lowGemini = available.FirstOrDefault(m => m.StartsWith("gemini-") && m.EndsWith("-low") && !m.Contains("orchestrator"));
+        return new List<string> { lowGemini ?? available[0] };
+    }
+
+    string AgyModel { get { string m = AgyCurrentName(Str(settings, "geminiModel")); return m.Length > 0 ? m : AgyDefault; } }
+
+    List<string> AgyModelCandidates() { return new[] { AgyModel }.Concat(AgyPreferred).Distinct().ToList(); }
+
+    // The ids `agy models` lists, read once per run (an empty list when it can't be read: then every candidate is tried).
+    async Task<List<string>> AgyAvailableModels()
+    {
+        if (agyModels != null) return agyModels;
+        string exe = FindAgy();
+        if (exe == null) return new List<string>();
+        var r = await RunCli(exe, "models", null, Path.GetTempPath(), 20000);
+        var list = r.Item1 == 0 ? AgyModelsFromOutput(r.Item2) : new List<string>();
+        if (list.Count > 0) agyModels = list;
+        return list;
+    }
+
+    async Task<List<string>> AgyModelList(bool fast = false) { return PickAgyModels(AgyModelCandidates(), await AgyAvailableModels(), fast); }
 
     bool GeminiAccountReady() { return FindAgy() != null && (geminiSignedOverride ?? Bool(settings, "agyOk")); }
     bool ChatGptAccountReady() { return FindCodex() != null && codexSignedIn && (Bool(settings, "chatgptOk") || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SUMIT_CODEX"))); }
@@ -139,7 +177,7 @@ partial class HitStudent
                 File.WriteAllText(Path.Combine(dir, "material.txt"), prompt, new UTF8Encoding(false));
                 string exe = FindAgy();
                 string pArgs = "-p " + Q("Read the file material.txt in the current folder. It holds instructions, background material and a conversation. Answer the last student message exactly as the instructions say, in the language they ask for. Do not run commands, do not change files, and reply with the answer only.") + " --mode plan";
-                foreach (var mod in AgyModelCandidates())
+                foreach (var mod in await AgyModelList())
                 {
                     r = await RunCli(exe, pArgs + " --model " + mod, null, dir, 300000);
                     text = r.Item2.Trim();
@@ -148,7 +186,7 @@ partial class HitStudent
                     if (r.Item1 == 0 && text.Length > 0) break;
                     string errLower = (r.Item3 + " " + r.Item2).ToLowerInvariant();
                     bool isLimit = errLower.Contains("usage limit") || errLower.Contains("rate limit") || errLower.Contains("quota") || errLower.Contains("429");
-                    if (!isLimit) break;
+                    if (!isLimit && !AgyUnknownModel.IsMatch(errLower)) break;
                 }
             }
             else
@@ -385,7 +423,8 @@ partial class HitStudent
             // Existing credentials alone do not prove that the account can make requests.
             bool ok = false;
             string exe = FindAgy();
-            foreach (var mod in AgyModelCandidates())
+            agyModels = null;
+            foreach (var mod in await AgyModelList(true))
             {
                 if (agyLoginCancelled) break;
                 var r = await RunCli(exe, "-p " + Q("Reply with exactly: READY") + " --mode plan --model " + mod + " --print-timeout 30s", null, dir, 45000, true);

@@ -60,6 +60,34 @@ function AgyOAuthStarted(sinceMs) {
   return false;
 }
 
+// The models Antigravity offers change names between versions (gemini-3.8-flash became gemini-4-hydrogen), so the
+// default list is only a preference: AgyModelList keeps the ones `agy models` lists, and a name saved by an older
+// version is read as its counterpart today.
+const AgyDefault = 'gemini-4-hydrogen-low';
+const AgyPreferred = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'claude-sonnet-5-5-low', 'gemini-4-neon-low'];
+function AgyCurrentName(m) {
+  m = String(m || '').trim();
+  const old = /^gemini-3\.8-flash-(low|medium|high)$/.exec(m);
+  if (old) return 'gemini-4-hydrogen-' + old[1];
+  if (/^gemini-4-argon-(low|medium)$/.test(m)) return 'gemini-4-neon-' + m.split('-').pop();
+  return /^[a-z0-9][a-z0-9.-]{2,60}$/.test(m) ? m : '';
+}
+// The ids in the output of `agy models` ("<id>\t<name>" lines).
+function AgyModelsFromOutput(stdout) {
+  return String(stdout || '').split('\n').map(l => l.split('\t')[0].trim()).filter(id => /^[a-z0-9][a-z0-9.-]{2,60}$/.test(id) && /-/.test(id));
+}
+// The candidates that are offered (all of them when the list is unknown); when none is, the first Gemini model of low
+// effort that is offered, else the first one offered. With fast, a medium or high effort becomes low.
+const AgyUnknownModel = /invalid model selection|not recognized as a known model/i;
+function PickAgyModels(candidates, available, fast) {
+  let list = Array.from(new Set(candidates.filter(Boolean).map(m => fast ? m.replace(/-(medium|high|xhigh|max)$/, '-low') : m)));
+  if (!available || !available.length) return list;
+  list = list.filter(m => available.includes(m));
+  if (list.length) return list;
+  const lowGemini = available.find(m => /^gemini-/.test(m) && /-low$/.test(m) && !/orchestrator/.test(m));
+  return [lowGemini || available[0]];
+}
+
 module.exports = {
   init(host) {
     host.codexSignedIn = false;
@@ -70,6 +98,9 @@ module.exports = {
   },
   methods: {
     CliPrompt,
+    PickAgyModels,
+    AgyCurrentName,
+    AgyModelsFromOutput,
     AgyOAuthStarted,
 
     FindCodex() {
@@ -107,18 +138,22 @@ module.exports = {
       return this.ChatGptAccountReady() ? 'account' : this.HasHelperKey('openai') ? 'key' : '';
     },
 
-    get AgyModel() {
-      const m = Str(this.settings, 'geminiModel').trim();
-      const valid = ['gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', 'claude-sonnet-5-5-low', 'gemini-4-argon-low', 'gemini-4-argon-medium'];
-      if (m && valid.includes(m)) return m;
-      return 'gemini-3.8-flash-low';
+    get AgyModel() { return AgyCurrentName(Str(this.settings, 'geminiModel')) || AgyDefault; },
+
+    AgyModelCandidates() { return Array.from(new Set([this.AgyModel].concat(AgyPreferred))); },
+
+    // The ids `agy models` lists, read once per run (an empty list when it can't be read: then every candidate is tried).
+    async AgyAvailableModels() {
+      if (this.agyModels) return this.agyModels;
+      const exe = this.FindAgy();
+      if (!exe) return [];
+      const r = await this.RunCli(exe, ['models'], null, null, 20000);
+      const list = r.code === 0 ? AgyModelsFromOutput(r.stdout) : [];
+      if (list.length) this.agyModels = list;
+      return list;
     },
 
-    AgyModelCandidates() {
-      const primary = this.AgyModel;
-      const list = [primary, 'gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'claude-sonnet-5-5-low', 'gemini-3.8-flash-high', 'gemini-4-argon-low'];
-      return Array.from(new Set(list));
-    },
+    async AgyModelList(fast = false) { return PickAgyModels(this.AgyModelCandidates(), await this.AgyAvailableModels(), fast); },
 
     CliEnv() {
       return { PATH: this.NodePath(), NO_COLOR: '1', CI: '1' };
@@ -191,7 +226,7 @@ module.exports = {
             pArgs = 'Read the file material.txt in the current folder. It holds instructions, background material and a conversation. Answer the last student message exactly as the instructions say, in the language they ask for. Do not run commands, do not change files, and reply with the answer only.';
           }
           let exe = this.FindAgy();
-          const models = opts.fast ? Array.from(new Set(this.AgyModelCandidates().map(m => m.replace(/-(medium|high)$/, '-low')))) : this.AgyModelCandidates();
+          const models = await this.AgyModelList(!!opts.fast);
           const stream = typeof opts.onChunk === 'function';
           for (const mod of models) {
             const args = ['-p', pArgs, '--mode', 'plan', '--model', mod].concat(stream ? ['--output-format', 'stream-json'] : []);
@@ -207,7 +242,7 @@ module.exports = {
             if ((r.code === 0 && text.length > 0) || r.code === -2) break;
             const errLower = (r.stderr + ' ' + r.stdout).toLowerCase();
             const isLimit = errLower.includes('usage limit') || errLower.includes('rate limit') || errLower.includes('quota') || errLower.includes('429');
-            if (!isLimit) break;
+            if (!isLimit && !AgyUnknownModel.test(errLower)) break;
           }
         } else {
           const exe = this.FindCodex();
@@ -246,7 +281,7 @@ module.exports = {
         const exe = this.FindAgy();
         const stdin = turns.map(t => JSON.stringify({ event: 'user', message: { role: 'user', content: t } })).join('\n') + '\n';
         let r;
-        for (const mod of Array.from(new Set(this.AgyModelCandidates().map(m => m.replace(/-(medium|high)$/, '-low'))))) {
+        for (const mod of await this.AgyModelList(true)) {
           const texts = [];
           let buf = '';
           const onStdout = (chunk) => {
@@ -268,7 +303,7 @@ module.exports = {
           if (r.code === 0 && texts.length === turns.length && texts.every(t => t.length > 0)) return Object.assign(reply, { Texts: texts });
           const err = (r.stderr + ' ' + r.stdout).toLowerCase();
           reply.Limit = err.includes('usage limit') || err.includes('rate limit') || err.includes('quota') || err.includes('429');
-          if (!reply.Limit) break;
+          if (!reply.Limit && !AgyUnknownModel.test(err)) break;
         }
         return Object.assign(reply, { Error: true, Text: reply.Limit ? 'המכסה של המנוי נגמרה לעכשיו' : Trunc(r.stderr.trim(), 200) || 'ה-AI לא החזיר תשובה' });
       } catch (ex) {
@@ -394,7 +429,8 @@ module.exports = {
         this.Send({ type: 'authCode', kind: 'gemini', state: 'wait', phase: 'verify' });
         let ok = false;
         exe = this.FindAgy();
-        for (const mod of this.AgyModelCandidates()) {
+        this.agyModels = null;
+        for (const mod of await this.AgyModelList(true)) {
           if (this.agyLoginCancelled) break;
           const r = await this.RunCli(exe, ['-p', 'Reply with exactly: READY', '--mode', 'plan', '--model', mod, '--print-timeout', '30s'], null, dir, 45000, true);
           if (r.code === 0 && /^\s*(?:\*\*)?READY(?:\*\*)?[.!]?\s*$/im.test(r.stdout)) {

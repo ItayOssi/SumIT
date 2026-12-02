@@ -357,14 +357,14 @@ function helperCard(kind) {
   else act = `<button class="primary small" data-login>התחבר עם חשבון ${gem ? 'Google' : 'ChatGPT'}</button>`;
   // While the Google page is open: say what to do (the app carries on by itself when the account is saved).
   const codeBox = gem && S.authCode ? `<div class="auth-code" dir="rtl"><b>כמעט סיימנו</b>
-    <small>${S.authCode.phase === 'verify' ? 'בודק שהחשבון יכול לענות. הבדיקה אורכת עד 45 שניות.' : 'נפתח חלון ההתחברות הרשמי של Google Antigravity. בחר Google ופעל לפי ההוראות בחלון. אם מוצג קוד בדפדפן, הדבק אותו בחלון ההתחברות. לאחר האישור נחזור לאפליקציה.'}</small><button class="ghost small" data-cancel-login>בטל התחברות</button></div>` : '';  const curModel = (S.settings && S.settings.geminiModel) || (mode === 'account' ? 'gemini-3.8-flash-low' : 'gemini-flash-latest');
+    <small>${S.authCode.phase === 'verify' ? 'בודק שהחשבון יכול לענות. הבדיקה אורכת עד 45 שניות.' : 'נפתח חלון ההתחברות הרשמי של Google Antigravity. בחר Google ופעל לפי ההוראות בחלון. אם מוצג קוד בדפדפן, הדבק אותו בחלון ההתחברות. לאחר האישור נחזור לאפליקציה.'}</small><button class="ghost small" data-cancel-login>בטל התחברות</button></div>` : '';  // Antigravity renamed its models (gemini-3.8-flash is gemini-4-hydrogen now); the host reads an old name the same way.
+  const agyName = (m) => String(m || '').replace(/^gemini-3\.8-flash-(low|medium|high)$/, 'gemini-4-hydrogen-$1').replace(/^gemini-4-argon-(low|medium)$/, 'gemini-4-neon-$1');
+  const curModel = mode === 'account' ? (agyName(S.settings && S.settings.geminiModel) || 'gemini-4-hydrogen-low') : ((S.settings && S.settings.geminiModel) || 'gemini-flash-latest');
+  const agyOptions = [['gemini-4-hydrogen-low', 'Gemini 4 Hydrogen (Low - מהיר)'], ['gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (Medium)'], ['gemini-4-hydrogen-high', 'Gemini 4 Hydrogen (High)'],
+    ['gemini-4-neon-low', 'Gemini 4 Neon (Low)'], ['gemini-4-neon-medium', 'Gemini 4 Neon (Medium)'], ['claude-sonnet-5-5-low', 'Claude Sonnet 5.5 (Low - גיבוי)']];
+  if (mode === 'account' && !agyOptions.some(o => o[0] === curModel)) agyOptions.push([curModel, curModel]);
   const modelOptions = mode === 'account'
-    ? `<option value="gemini-3.8-flash-low" ${curModel === 'gemini-3.8-flash-low' ? 'selected' : ''}>Gemini 3.8 Flash (Low - מהיר וללא מכסה)</option>
-       <option value="gemini-3.8-flash-medium" ${curModel === 'gemini-3.8-flash-medium' ? 'selected' : ''}>Gemini 3.8 Flash (Medium)</option>
-       <option value="gemini-3.8-flash-high" ${curModel === 'gemini-3.8-flash-high' ? 'selected' : ''}>Gemini 3.8 Flash (High)</option>
-       <option value="claude-sonnet-5-5-low" ${curModel === 'claude-sonnet-5-5-low' ? 'selected' : ''}>Claude Sonnet 5.5 (Low - גיבוי)</option>
-       <option value="gemini-4-argon-low" ${curModel === 'gemini-4-argon-low' ? 'selected' : ''}>Gemini 4 Argon (Low)</option>
-       <option value="gemini-4-argon-medium" ${curModel === 'gemini-4-argon-medium' ? 'selected' : ''}>Gemini 4 Argon (Medium)</option>`
+    ? agyOptions.map(([v, label]) => `<option value="${esc(v)}" ${curModel === v ? 'selected' : ''}>${esc(label)}</option>`).join('')
     : `<option value="gemini-flash-latest" ${curModel === 'gemini-flash-latest' ? 'selected' : ''}>Gemini Flash (מהיר וחסכוני)</option>
        <option value="gemini-flash-lite-latest" ${curModel === 'gemini-flash-lite-latest' ? 'selected' : ''}>Gemini Flash-Lite (מכסה גבוהה)</option>
        <option value="gemini-pro-latest" ${curModel === 'gemini-pro-latest' ? 'selected' : ''}>Gemini Pro (חכם ומעמיק)</option>`;

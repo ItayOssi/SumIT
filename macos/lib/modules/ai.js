@@ -718,7 +718,7 @@ module.exports = {
         + 'הקבצים שנמצאים בתיקיית העבודה (נתיבים יחסיים):\n' + inventory;
       writeText(taskFile, full);
 
-      const modelName = this.AgyModel || 'gemini-3.8-flash-low';
+      const modelName = (await this.AgyModelList(false))[0] || this.AgyModel;
       const args = [
         '-p',
         'Read the file ' + C.SumitDir + '/' + path.basename(taskFile) + ' in the current folder and carry out everything it says, completely and without asking questions. Reply with the answer or a one-line summary only.',

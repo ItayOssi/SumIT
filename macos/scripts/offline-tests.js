@@ -655,6 +655,24 @@ if os.environ.get('FAKE_LOGIN') == '1':
         time.sleep(0.3)
     sys.exit(0)
 
+if name == 'gemini' and sys.argv[1:2] == ['models']:
+    if not os.environ.get('FAKE_AGY_MODELS'):
+        sys.exit(1)
+    for m in os.environ['FAKE_AGY_MODELS'].split(','):
+        print(m + '\\t' + m.upper())
+    sys.exit(0)
+
+if name == 'gemini' and os.environ.get('FAKE_SHOW_MODEL') == '1':
+    said = 'model=' + sys.argv[sys.argv.index('--model') + 1]
+    if '--input-format' in sys.argv:
+        import json
+        for line in sys.stdin:
+            if line.strip():
+                print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': said}}))
+    else:
+        print(said)
+    sys.exit(0)
+
 if name == 'gemini':
     with open('material.txt', 'r', encoding='utf-8') as f:
         text = f.read()
@@ -712,6 +730,30 @@ else:
     );
     r = await app.HelperAsk('system', msgs, 'openai');
     check('ChatGPT answers through the account', !r.Error && r.Provider === 'openai' && r.Text.includes('codex saw') && r.Text.includes('marker=True'));
+
+    check('Antigravity models: an old saved name is read as its counterpart today',
+      app.AgyCurrentName('gemini-3.8-flash-medium') === 'gemini-4-hydrogen-medium' && app.AgyCurrentName('gemini-4-argon-low') === 'gemini-4-neon-low'
+        && app.AgyCurrentName('gemini-4-hydrogen-high') === 'gemini-4-hydrogen-high' && app.AgyCurrentName('bad name; rm') === '');
+    check('Antigravity models: only the offered ones are tried, fast ones at low effort',
+      app.PickAgyModels(['gemini-4-hydrogen-medium', 'gemini-3.8-flash-low', 'claude-sonnet-5-5-low'], ['gemini-4-hydrogen-low', 'claude-sonnet-5-5-low'], true).join(',') === 'gemini-4-hydrogen-low,claude-sonnet-5-5-low'
+        && app.PickAgyModels(['gemini-3.8-flash-low'], ['gemini-pro-orchestrator', 'gemini-9-x-high', 'gemini-9-x-low'], false).join(',') === 'gemini-9-x-low'
+        && app.PickAgyModels(['a-b', 'c-d'], [], false).join(',') === 'a-b,c-d');
+    check('Antigravity models: the list is read from `agy models`',
+      app.AgyModelsFromOutput('Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\nclaude-sonnet-5-5-low\tClaude\n').join(',') === 'gemini-4-hydrogen-low,claude-sonnet-5-5-low');
+    {
+      const savedModel = app.settings.geminiModel;
+      app.settings.geminiModel = 'gemini-3.8-flash-medium';
+      app.agyModels = null;
+      process.env.FAKE_AGY_MODELS = 'gemini-9-renamed-low,gemini-9-renamed-high';
+      process.env.FAKE_SHOW_MODEL = '1';
+      const turns = await app.HelperCallCliTurns(['one']);
+      const one = await app.HelperCallCli('gemini', 'system', [['user', 'hi']], null, { fast: true });
+      check('cards and quizzes reach a renamed Antigravity model instead of failing', !one.Error && one.Text === 'model=gemini-9-renamed-low' && app.agyModels.length === 2 && !turns.Error && turns.Texts[0] === 'model=gemini-9-renamed-low');
+      delete process.env.FAKE_SHOW_MODEL;
+      delete process.env.FAKE_AGY_MODELS;
+      app.agyModels = null;
+      app.settings.geminiModel = savedModel;
+    }
 
     process.env.FAKE_FAIL = '1';
     r = await app.HelperAsk('system', msgs);

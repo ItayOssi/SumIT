@@ -486,6 +486,15 @@ if ($env:FAKE_NAME -eq 'codex' -and $m.Success) {
             note = Run(() => app.SecondOpinion(course, 1, "claude"));
             html = File.ReadAllText(app.StudyPagePath(course, 1));
             check("an explanation is never pasted over code or a formula", html.Contains("leftPower *= 10;</code>") && html.Contains("$x^2=4$") && html.Contains("התשובה היא 9") && html.Contains("אין לחשב חזקה"));
+            check("Antigravity models: an old saved name is read as its counterpart today",
+                AgyCurrentName("gemini-3.8-flash-medium") == "gemini-4-hydrogen-medium" && AgyCurrentName("gemini-4-argon-low") == "gemini-4-neon-low"
+                && AgyCurrentName("gemini-4-hydrogen-high") == "gemini-4-hydrogen-high" && AgyCurrentName("bad name; rm") == "");
+            check("Antigravity models: only the offered ones are tried, fast ones at low effort",
+                string.Join(",", PickAgyModels(new[] { "gemini-4-hydrogen-medium", "gemini-3.8-flash-low", "claude-sonnet-5-5-low" }, new List<string> { "gemini-4-hydrogen-low", "claude-sonnet-5-5-low" }, true)) == "gemini-4-hydrogen-low,claude-sonnet-5-5-low"
+                && string.Join(",", PickAgyModels(new[] { "gemini-3.8-flash-low" }, new List<string> { "gemini-pro-orchestrator", "gemini-9-x-high", "gemini-9-x-low" }, false)) == "gemini-9-x-low"
+                && string.Join(",", PickAgyModels(new[] { "a-b", "c-d" }, new List<string>(), false)) == "a-b,c-d");
+            check("Antigravity models: the list is read from `agy models`",
+                string.Join(",", AgyModelsFromOutput("Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\nclaude-sonnet-5-5-low\tClaude\n")) == "gemini-4-hydrogen-low,claude-sonnet-5-5-low");
             check("a fix in code that is code is still made", !HitStudent.UnsafeReviewFix("<pre>x = 1;</pre>", 5, "x = 1;", "x = 2; /* תיקון */"));
             // "ok" with nothing checked is not a review.
             Environment.SetEnvironmentVariable("FAKE_REPLY", "{\"verdict\":\"ok\",\"issues\":[]}");
