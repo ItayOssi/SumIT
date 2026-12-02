@@ -534,6 +534,7 @@ module.exports = {
         sharedSummaries: shared,
         extraSummaries: this.ExtraSummaries(course, num),
         sources: Dict(Dict(this.LoadMeta(course), 'summarySources'), String(num)),
+        review: Dict(Dict(this.LoadMeta(course), 'summaryReviews'), String(num)),
         lecturePdf: fileExists(this.LecturePdfPath(course, num)) ? this.LecturePdfPath(course, num) : null,
       };
     },

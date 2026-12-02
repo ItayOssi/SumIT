@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const {
-  Str, Bool, Int, SafeName, Q, IsInside, Protect, Unprotect, VttToText,
+  Str, Bool, Int, Dict, SafeName, Q, IsInside, Protect, Unprotect, VttToText,
   delay, guidN, fileExists, dirExists, listFiles, mkdirp, readText, writeText,
 } = require('../lib/util');
 const platform = require('../lib/platform');
@@ -39,6 +39,10 @@ async function run() {
   const root = path.join(platform.TempDir, 'sumit-regression-' + guidN());
   mkdirp(root);
   app.settings.studyRoot = root;
+  // The tests never write to the student's real diagnostics log: their fake failures (a quota, a refused key) read like real ones there.
+  const realDiagLog = path.join(app.DiagnosticDir(), 'events.log');
+  const realDiagBefore = fs.existsSync(realDiagLog) ? fs.statSync(realDiagLog).size : -1;
+  app.DiagnosticDir = () => path.join(root, 'diagnostics');
   // The tests never reach the student's real Calendar: the sync is off, remembers in a temporary file, and its script is a missing program
   // (runCalendarSyncTests puts a fake one in its place).
   delete app.settings.calSync;
@@ -293,6 +297,7 @@ async function run() {
     try { fs.rmSync(shareRoot, { recursive: true, force: true }); } catch { }
 
 
+    check('the tests left the real diagnostics log as it was', (fs.existsSync(realDiagLog) ? fs.statSync(realDiagLog).size : -1) === realDiagBefore);
     console.log(`\nALL ${passed} OFFLINE REGRESSION CHECKS PASSED.`);
   } finally {
     try { fs.rmSync(root, { recursive: true, force: true }); } catch { }
@@ -817,8 +822,28 @@ else:
     );
     check('what could not be quoted stays as a small closed note', html.includes('הערות לבדיקה') && !html.includes('<section id="second-opinion'));
 
+    const reviewState = () => Dict(Dict(app.LoadMeta(course), 'summaryReviews'), '1') || {};
+    check('the review is kept for the lecture card', reviewState().state === 'done' && reviewState().text.includes('תיקן') && app.LocalInfo(course, 1).review.state === 'done');
+
+    // A reviewer that answers with an explanation where code or a formula stood: that is a note, never a replacement.
+    writeText(app.StudyPagePath(course, 1), '<html><body><pre><code>for (i = 0; i &lt; realSpins; i++)\n  leftPower *= 10;</code></pre><p>$x^2=4$</p><p>שאלה 3: התשובה היא 8</p></body></html>');
+    process.env.FAKE_REPLY = JSON.stringify({ verdict: 'issues', issues: [
+      { where: 'שאלה 3(ב)', problem: 'חזקה מיותרת', old: 'leftPower *= 10;', new: 'אין לחשב חזקה שאינה נחוצה ב-int, אפשר לבצע הזזות בודדות' },
+      { where: 'שאלה 2', problem: 'נוסחה', old: 'x^2=4', new: 'כאן צריך להופיע ריבוע של שני הצדדים ולא רק של אחד' },
+      { where: 'שאלה 3', problem: 'חישוב', old: 'התשובה היא 8', new: 'התשובה היא 9' }] });
+    note = await app.SecondOpinion(course, 1, 'claude');
+    html = readText(app.StudyPagePath(course, 1));
+    check('an explanation is never pasted over code or a formula', html.includes('leftPower *= 10;</code>') && html.includes('$x^2=4$') && html.includes('התשובה היא 9') && html.includes('אין לחשב חזקה'));
+    check('a fix in code that is code is still made', app.UnsafeReviewFix('<pre>x = 1;</pre>', 5, 'x = 1;', 'x = 2; /* תיקון */') === false);
+
+    // "ok" with nothing checked is not a review.
     process.env.FAKE_REPLY = '{"verdict":"ok","issues":[]}';
-    writeText(app.StudyPagePath(course, 1), html.replace('התשובה היא 7', 'התשובה היא 7 (בדיקה)'));
+    writeText(app.StudyPagePath(course, 1), '<html><body><p>שאלה 2: התשובה היא 7</p></body></html>');
+    note = await app.SecondOpinion(course, 1, 'claude');
+    check('an "ok" that lists nothing it checked is refused', note.includes('לא החזיר בדיקה תקינה') && reviewState().state === 'failed');
+
+    process.env.FAKE_REPLY = '{"checked":[{"where":"שאלה 2","how":"חישוב חוזר"}],"verdict":"ok","issues":[]}';
+    writeText(app.StudyPagePath(course, 1), html.replace('התשובה היא 9', 'התשובה היא 9 (בדיקה)'));
     note = await app.SecondOpinion(course, 1, 'claude');
     html = readText(app.StudyPagePath(course, 1));
     check('a clean check says so and clears the old note', note.includes('לא מצא טעויות') && !html.includes('הערות לבדיקה'));
@@ -827,6 +852,12 @@ else:
     note = await app.SecondOpinion(course, 1, 'claude');
     check('unchanged review reuses cached result', note.includes('לא מצא טעויות'));
     delete process.env.FAKE_REPLY;
+    const realOrder = app.HelperOrder;
+    app.HelperOrder = () => [];
+    note = await app.SecondOpinion(course, 1, 'claude');
+    app.HelperOrder = realOrder;
+    check('a review with no other AI is skipped, and the card says so', note === null && reviewState().state === 'skipped' && reviewState().text.includes('אין AI נוסף'));
+    check('a review goes to the test diagnostics, not the real log', fs.existsSync(path.join(root, 'diagnostics', 'events.log')) && readText(path.join(root, 'diagnostics', 'events.log')).includes('operation=second-opinion'));
   } finally {
     delete process.env.SUMIT_CODEX;
     delete process.env.SUMIT_AGY;
@@ -3502,6 +3533,11 @@ async function runExplainerTests(app, root, check) {
       && bad(d => { d.scenes = d.scenes.concat(d.scenes.slice(1, 4)); d.scenes.forEach(s => { s.say = 'מילה '.repeat(84); }); }));
   const spoken = Core.normalize(Object.assign(demo(), { scenes: demo().scenes.map((s, i) => i === 2 ? Object.assign({}, s, { say: 'לפי $V = \\frac{I}{R}$ <b>זה</b> נכון' }) : s) }));
   check('explainer: the narration has no LaTeX or markup in it', !/[$\\<>{}]/.test(spoken.scenes[2].say) && spoken.scenes[2].say.includes('נכון'));
+  const wired = (n) => Object.assign(demo(), { scenes: demo().scenes.map((s, i) => i === 1 ? Object.assign({}, s, { shapes: Array.from({ length: n }, (_, k) => k % 2 ? { type: 'box', at: [k % 15, 3], size: [1, 0.6], text: 'R' + k } : { type: 'wire', points: [[k % 15, 2], [k % 15 + 1, 2], [k % 15 + 1, 6]] }) }) : s) });
+  const w = Core.normalize(wired(20));
+  check('explainer: a circuit can have 20 parts with wires through several points, and a wire of one point is refused',
+    w.scenes[1].shapes.length === 20 && w.scenes[1].shapes[0].type === 'wire' && w.scenes[1].shapes[0].points.length === 3
+      && bad(d => { d.scenes[1].shapes = [{ type: 'wire', points: [[1, 1]] }]; }) && Core.normalize(wired(30)).scenes[1].shapes.length === 24);
   const tex = Core.parseTex('\\frac{a^2}{b_1} + \\sqrt{x}\\cdot\\vec{F} - \\int_0^1 \\alpha\\, dx \\unknowncmd');
   check('explainer: the formulas read fractions, roots, scripts, vectors and Greek letters, and an unknown command is only shown',
     tex.items[0].t === 'frac' && tex.items[0].a.items[0].t === 'sup' && tex.items.some(n => n.t === 'sqrt') && tex.items.some(n => n.t === 'acc')
@@ -3518,10 +3554,20 @@ async function runExplainerTests(app, root, check) {
   check('explainer: a WAV is written and read back the same', back && back.rate === rate && back.pcm.equals(pcm) && E.PcmFromWav(Buffer.from('not a wav')) === null);
 
   // The host: a course with a summary, a fake AI for the script and a fake Gemini voice.
-  const tts = { calls: [], mode: 'ok' };
+  const tts = { calls: [], mode: 'ok', azure: [], azureMode: 'ok' };
   tts.server = http.createServer((req, res) => {
     let body = ''; req.on('data', d => { body += d; });
     req.on('end', () => {
+      if (req.url === '/cognitiveservices/v1') {
+        // A fake Azure voice: a WAV of a tenth of a second for every 4 letters of the text.
+        const text = (/<prosody[^>]*>([\s\S]*?)<\/prosody>/.exec(body) || [])[1] || '';
+        tts.azure.push({ key: req.headers['ocp-apim-subscription-key'], format: req.headers['x-microsoft-outputformat'], ssml: body, text });
+        if (tts.azureMode === 'bad') { res.writeHead(401); res.end(); return; }
+        const n = Math.round(24000 * text.length / 40) * 2, h = Buffer.alloc(44);
+        h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+        h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40);
+        res.writeHead(200, { 'Content-Type': 'audio/wav' }); res.end(Buffer.concat([h, Buffer.alloc(n, 1)])); return;
+      }
       const j = JSON.parse(body || '{}');
       tts.calls.push({ url: req.url, key: req.headers['x-goog-api-key'], body: j });
       if (tts.mode === 'limit') { res.writeHead(429); res.end('{"error":{"message":"quota"}}'); return; }
@@ -3534,9 +3580,11 @@ async function runExplainerTests(app, root, check) {
   const sayDir = path.join(root, 'say-fake'); mkdirp(sayDir);
   const fakeSay = path.join(sayDir, 'say');
   writeText(fakeSay, `#!/usr/bin/env node
-const fs = require('fs'); const a = process.argv.slice(2);
-const text = fs.readFileSync(a[a.indexOf('-f') + 1], 'utf8'), out = a[a.indexOf('-o') + 1];
-if (!a.includes('Carmit') || !a.includes('--data-format=LEI16@24000')) process.exit(3);
+const fs = require('fs'); const a = process.argv.slice(2), voice = a[a.indexOf('-v') + 1];
+if (voice === '?') { process.stdout.write('Alex                en_US    # Hello\\nCarmit (עברית (ישראל)) he_IL    # שלום\\nCarmit (Enhanced) (עברית (ישראל)) he_IL    # שלום\\n'); process.exit(0); }
+const text = a.includes('-f') ? fs.readFileSync(a[a.indexOf('-f') + 1], 'utf8') : a[a.length - 1], out = a[a.indexOf('-o') + 1];
+if (!/^Carmit/.test(voice) || !a.includes('--data-format=LEI16@24000')) process.exit(3);
+fs.appendFileSync(__dirname + '/voices.log', voice + '\\n');
 const n = Math.round(24000 * text.length / 40) * 2, h = Buffer.alloc(44);
 h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
 h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40);
@@ -3544,7 +3592,8 @@ fs.writeFileSync(out, Buffer.concat([h, Buffer.alloc(n)]));
 `);
   fs.chmodSync(fakeSay, 0o755);
 
-  const saved = { root: app.settings.studyRoot, demo: app.demo, ask: app.SummaryGemini, send: app.Send, toast: app.Toast, key: app.settings.geminiKey, url: process.env.SUMIT_GEMINI_URL, say: process.env.SUMIT_SAY };
+  const saved = { root: app.settings.studyRoot, demo: app.demo, ask: app.SummaryGemini, send: app.Send, toast: app.Toast, key: app.settings.geminiKey, url: process.env.SUMIT_GEMINI_URL, say: process.env.SUMIT_SAY, azureUrl: process.env.SUMIT_AZURE_URL,
+    azure: ['azureSpeechKey', 'azureSpeechRegion', 'explainerVoice'].map(k => [k, app.settings[k]]), save: app.SaveSettings };
   const sent = [], asks = [];
   try {
     app.demo = false;
@@ -3552,26 +3601,40 @@ fs.writeFileSync(out, Buffer.concat([h, Buffer.alloc(n)]));
     app.settings.studyRoot = path.join(root, 'explainer-courses');
     process.env.SUMIT_GEMINI_URL = 'http://127.0.0.1:' + tts.server.address().port;
     process.env.SUMIT_SAY = fakeSay;
+    process.env.SUMIT_AZURE_URL = 'http://127.0.0.1:' + tts.server.address().port;
+    delete app.settings.azureSpeechKey; delete app.settings.azureSpeechRegion; delete app.settings.explainerVoice;
+    app.SaveSettings = () => { };
     app.settings.geminiKey = Protect('tts-key');
     const course = 'מעגלים חשמליים';
     const page = app.StudyPagePath(course, 3);
     mkdirp(path.dirname(page));
-    writeText(page, '<html><body><h2>1. חוק אום</h2><p>המתח שווה לזרם כפול ההתנגדות: $V=IR$.</p><h2>שיעורי בית</h2><h3>חוקי קירכהוף</h3><script>alert(1)</script></body></html>');
+    const fig = Buffer.alloc(300, 9).toString('base64');
+    writeText(page, '<html><body><h2>1. חוק אום</h2><p>המתח שווה לזרם כפול ההתנגדות: $V=IR$.</p><h3>2. מחלק מתח</h3><p>במחלק מתח עם שני נגדים, המתח על כל נגד יחסי להתנגדות שלו.</p>'
+      + '<h2>שיעורי בית</h2><h3>חוקי קירכהוף</h3><script>alert(1)</script><h3>תרגיל מספר 2: מעגלים</h3>'
+      + '<details class="q" id="use-e1" data-id="e1"><summary><span class="qtitle">שאלה 1: זרם בנגד <span class="pattern">A</span><span class="src">תרגיל 2</span></span></summary><div class="qbody"><section class="question-statement"><h4>השאלה</h4><img class="fig" alt="circuit" src="data:image/png;base64,' + fig + '"><p>מקור של 12 וולט ונגד של 4 אוהם. מצא את הזרם.</p></section><details><summary>פתרון</summary><p>מציבים: I = 12/4 = 3 אמפר.</p></details></div></details>'
+      + '<details class="q" id="use-e2" data-id="e2"><summary><span class="qtitle">שאלה 2: מחלק מתח</span></summary><div class="qbody"><p>נגדים של 2 ו-6 אוהם בטור על 16 וולט.</p></div></details>'
+      + '</body></html>');
     const msgs = (op) => sent.filter(m => m.type === 'explainer' && m.op === op);
     let answers = ['זה לא JSON', JSON.stringify(demo())];
-    app.SummaryGemini = async (system, messages, img, extra, onChunk, opts) => { asks.push({ system, messages, opts }); return { Provider: 'gemini', Error: false, Text: answers.shift() }; };
+    app.SummaryGemini = async (system, messages, img, extra, onChunk, opts) => { asks.push({ system, messages, opts, img }); return { Provider: 'gemini', Error: false, Text: answers.shift() }; };
+    app.explainerMacVoice = '';
 
     await app.ExplainerHandle({ op: 'ping' });
     check('explainer: the host answers, with Gemini\'s voice when there is a key', msgs('ready')[0] && msgs('ready')[0].available && msgs('ready')[0].voice === 'gemini');
     await app.ExplainerHandle({ op: 'list', course, num: 3 });
     const l0 = msgs('list').pop();
     check('explainer: ideas for the field come from the summary\'s titles, without homework', l0 && l0.hasSummary && l0.items.length === 0 && l0.suggest.includes('חוק אום') && l0.suggest.includes('חוקי קירכהוף') && !l0.suggest.some(s => /שיעורי בית/.test(s)));
+    check('explainer: the exercises of the summary are listed with their sheet, without the HTML of their blocks',
+      l0 && l0.questions.length === 2 && l0.questions[0].id === 'e1' && l0.questions[0].title === 'שאלה 1: זרם בנגד' && l0.questions[0].group === 'תרגיל מספר 2: מעגלים' && !('block' in l0.questions[0]));
 
     await app.ExplainerHandle({ op: 'make', requestId: 'r1', course, num: 3, principle: 'חוק אום', style: 'light' });
     const made = msgs('video').pop();
     check('explainer: the AI gets the principle and the summary as text, and a script that is not JSON goes back once with the reason',
       asks.length === 2 && asks[0].system === E.System && asks[0].messages[0][1].includes('חוק אום') && asks[0].messages[0][1].includes('V=IR') && !asks[0].messages[0][1].includes('alert(1)')
         && /לא עבר בדיקה/.test(asks[1].messages[2][1]) && asks[0].opts.maxTokens >= 4000);
+    check('explainer: a principle puts the request first, with the nearest section of the summary and its exercises, and no fixed order of scenes',
+      asks[0].messages[0][1].includes('הבקשה של הסטודנט: חוק אום') && /הקטע בסיכום שהכי קשור לבקשה ===\n[^=]*המתח שווה לזרם/.test(asks[0].messages[0][1]) && asks[0].messages[0][1].includes('- שאלה 1: זרם בנגד (תרגיל מספר 2: מעגלים)')
+        && E.System.includes('ולא על הנושא הכללי') && E.System.includes('אל תמלא תבנית קבועה') && !E.System.includes('ובסוף סצנת points שמסכמת'));
     const call = tts.calls[0] || { body: {} };
     const ttsText = JSON.stringify(call.body.contents || '');
     check('explainer: the narration is one call to Gemini\'s voice, with the key, the narration of every scene and no LaTeX',
@@ -3589,6 +3652,21 @@ fs.writeFileSync(out, Buffer.concat([h, Buffer.alloc(n)]));
     const mac = msgs('video').pop();
     const expect0 = Math.round(24000 * E.DemoScript.scenes[0].say.length / 40) / 24000 + 0.35;
     check('explainer: when Gemini\'s voice can\'t, the Mac\'s Hebrew voice reads each scene', mac && mac.requestId === 'r2' && mac.voice === 'mac' && Math.abs(mac.video.scenes[0].t1 - expect0) < 0.01);
+    const voices = fs.readFileSync(path.join(sayDir, 'voices.log'), 'utf8').trim().split('\n');
+    check('explainer: the video says that Gemini\'s quota ran out, and the Mac reads with its enhanced Hebrew voice when it is installed',
+      mac.voiceWhy === 'quota' && voices.length === E.DemoScript.scenes.length + 1 && voices.every(v => v === 'Carmit (Enhanced)'));
+
+    // An exercise of the summary: its block and its figure go to the AI, with the instructions of a solution.
+    tts.mode = 'ok'; answers = [JSON.stringify(demo())];
+    const n0 = asks.length;
+    await app.ExplainerHandle({ op: 'make', requestId: 'r4', course, num: 3, mode: 'exercise', question: 'e1', principle: 'למה מציבים' });
+    const exAsk = asks[n0] || { messages: [['user', '']] }, exMade = msgs('video').pop();
+    check('explainer: an exercise sends the AI its statement, its solution and its figure, with the instructions of a solution step by step',
+      exAsk.system === E.ExerciseSystem && exAsk.messages[0][1].includes('התרגיל שנבחר: שאלה 1: זרם בנגד (תרגיל מספר 2: מעגלים)') && exAsk.messages[0][1].includes('מה הסטודנט ביקש להדגיש: למה מציבים')
+        && /התרגיל והפתרון שלו מהסיכום ===\n[^=]*מצא את הזרם[^=]*I = 12\/4 = 3/.test(exAsk.messages[0][1]) && Buffer.isBuffer(exAsk.img) && exAsk.img.length === 300
+        && E.ExerciseSystem.includes('צעד אחרי צעד') && E.ExerciseSystem.includes('המספרים האמיתיים') && exMade && exMade.requestId === 'r4');
+    await app.ExplainerHandle({ op: 'make', requestId: 'r5', course, num: 3, mode: 'exercise', question: 'nope' });
+    check('explainer: an exercise that is not in the summary is refused before the AI', /בחר תרגיל/.test((msgs('error').pop() || {}).text || '') && asks.length === n0 + 1);
 
     // The MP4 the page recorded.
     const mp4 = new Uint8Array(4096).fill(7);
@@ -3605,20 +3683,54 @@ fs.writeFileSync(out, Buffer.concat([h, Buffer.alloc(n)]));
 
     await app.ExplainerHandle({ op: 'list', course, num: 3 });
     const l1 = msgs('list').pop();
-    check('explainer: the list has both videos, the one saved as MP4 with its file', l1.items.length === 2 && l1.items.some(x => x.id === made.id && x.mp4 === savedMsg.path));
+    check('explainer: the list has both videos, the one saved as MP4 with its file', l1.items.length === 3 && l1.items.some(x => x.id === made.id && x.mp4 === savedMsg.path));
     await app.ExplainerHandle({ op: 'delete', course, num: 3, id: made.id });
     check('explainer: deleting a video removes its script, its narration and its MP4',
-      !fileExists(path.join(dataDir, made.id + '.json')) && !fileExists(path.join(dataDir, made.id + '.wav')) && !fileExists(savedMsg.path) && msgs('list').pop().items.length === 1);
+      !fileExists(path.join(dataDir, made.id + '.json')) && !fileExists(path.join(dataDir, made.id + '.wav')) && !fileExists(savedMsg.path) && msgs('list').pop().items.length === 2);
+
+    // Azure's Hebrew voice: connected from the dialog with a key that is tried first, then read scene by scene.
+    const azKey = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6';
+    await app.ExplainerHandle({ op: 'voiceSetup', key: azKey, region: 'west europe!', voice: 'avri' });
+    await app.ExplainerHandle({ op: 'voiceSetup', key: 'short', region: 'westeurope', voice: 'avri' });
+    tts.azureMode = 'bad';
+    await app.ExplainerHandle({ op: 'voiceSetup', key: azKey, region: 'westeurope', voice: 'avri' });
+    const vr = msgs('voiceResult');
+    check('explainer: a wrong region, a key that is not one, or a key Azure refuses is not kept, and says why',
+      vr.length === 3 && vr.every(x => !x.ok) && /אזור/.test(vr[0].text) && /מפתח/.test(vr[1].text) && /לא קיבל/.test(vr[2].text) && !app.settings.azureSpeechKey && tts.azure.length === 1);
+    tts.azureMode = 'ok'; tts.azure.length = 0;
+    await app.ExplainerHandle({ op: 'voiceSetup', key: azKey, region: 'WestEurope', voice: 'avri' });
+    const okv = msgs('voiceResult').pop(), rdy = msgs('ready').pop();
+    check('explainer: Azure is connected after one word in its voice, the key kept encrypted and never in the synced settings',
+      okv.ok && okv.sample && okv.sample.startsWith('UklGR') && tts.azure.length === 1 && tts.azure[0].key === azKey && tts.azure[0].format === 'riff-24khz-16bit-mono-pcm'
+        && app.settings.azureSpeechRegion === 'westeurope' && app.settings.explainerVoice === 'avri' && app.settings.azureSpeechKey !== azKey && Unprotect(app.settings.azureSpeechKey) === azKey
+        && rdy.voice === 'azure' && rdy.azure.voice === 'avri' && !JSON.stringify(rdy).includes(azKey) && /key/i.test('azureSpeechKey'));
+    tts.azure.length = 0; const g0 = tts.calls.length; answers = [JSON.stringify(demo())];
+    await app.ExplainerHandle({ op: 'make', requestId: 'r6', course, num: 3, principle: 'חוק אום' });
+    const az = msgs('video').pop(), first = E.DemoScript.scenes[0].say;
+    check('explainer: with Azure, each scene is read on its own in the chosen Hebrew voice, ends where its narration does, and Gemini is not asked',
+      az.requestId === 'r6' && az.voice === 'azure' && az.voiceName === 'אברי' && tts.azure.length === E.DemoScript.scenes.length && tts.calls.length === g0
+        && tts.azure.every(c => c.ssml.includes("xml:lang='he-IL'") && c.ssml.includes('he-IL-AvriNeural')) && tts.azure[0].text === first
+        && Math.abs(az.video.scenes[0].t1 - (Math.round(24000 * first.length / 40) / 24000 + 0.35)) < 0.01);
+    tts.azureMode = 'bad'; answers = [JSON.stringify(Object.assign(demo(), { scenes: demo().scenes.map((x, i) => i ? x : Object.assign({}, x, { say: 'נגד & <b>זרם</b> "מתח"' })) }))];
+    await app.ExplainerHandle({ op: 'make', requestId: 'r7', course, num: 3, principle: 'חוק אום' });
+    const fb = msgs('video').pop();
+    check('explainer: when Azure refuses the key, Gemini reads and the video says why, and the text is escaped in the SSML',
+      fb.requestId === 'r7' && fb.voice === 'gemini' && fb.voiceWhy === 'azure-key' && /נגד &amp;/.test(tts.azure[tts.azure.length - 1].ssml) && !/<b>/.test(tts.azure[tts.azure.length - 1].ssml));
+    await app.ExplainerHandle({ op: 'voiceForget' });
+    check('explainer: disconnecting Azure forgets its key and region', !app.settings.azureSpeechKey && !app.settings.azureSpeechRegion && msgs('ready').pop().voice === 'gemini');
 
     fs.rmSync(page);
     await app.ExplainerHandle({ op: 'make', requestId: 'r3', course, num: 3, principle: 'חוק אום' });
-    check('explainer: a lecture with no summary gets no video', /סיכום/.test((msgs('error').pop() || {}).text || '') && asks.length === 3);
+    check('explainer: a lecture with no summary gets no video', /סיכום/.test((msgs('error').pop() || {}).text || '') && asks.length === 6);
   } finally {
     Object.assign(app, { demo: saved.demo, SummaryGemini: saved.ask, Send: saved.send, Toast: saved.toast });
     app.settings.studyRoot = saved.root;
     if (saved.key === undefined) delete app.settings.geminiKey; else app.settings.geminiKey = saved.key;
     if (saved.url === undefined) delete process.env.SUMIT_GEMINI_URL; else process.env.SUMIT_GEMINI_URL = saved.url;
     if (saved.say === undefined) delete process.env.SUMIT_SAY; else process.env.SUMIT_SAY = saved.say;
+    if (saved.azureUrl === undefined) delete process.env.SUMIT_AZURE_URL; else process.env.SUMIT_AZURE_URL = saved.azureUrl;
+    saved.azure.forEach(([k, v]) => { if (v === undefined) delete app.settings[k]; else app.settings[k] = v; });
+    app.SaveSettings = saved.save;
     tts.server.close();
   }
 }

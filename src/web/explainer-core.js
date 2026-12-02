@@ -7,7 +7,7 @@
   'use strict';
   var Viz = (typeof module !== 'undefined' && module.exports) ? require('./viz-runtime.js') : root.SumitViz;
   var Layouts = ['title', 'points', 'formula', 'steps', 'plot', 'diagram', 'compare'];
-  var Shapes = ['box', 'circle', 'arrow', 'line', 'text'];
+  var Shapes = ['box', 'circle', 'arrow', 'line', 'wire', 'text'];
   var Styles = ['board', 'light'];
   var MaxScenes = 10, MinScenes = 3, MaxSay = 420, MaxText = 160, MaxTex = 200, MaxTotalSay = 2600;
   var W = 1280, H = 720;
@@ -70,7 +70,7 @@
       }
       if (layout === 'plot') sc.plot = plot(s.plot, i);
       if (layout === 'diagram') {
-        sc.shapes = list(s.shapes, 14, function (d) { return shape(d, i); });
+        sc.shapes = list(s.shapes, 24, function (d) { return shape(d, i); });
         if (!sc.shapes.length) throw new Error('סצנה ' + (i + 1) + ': אין צורות בתרשים');
       }
       if (layout === 'compare') {
@@ -119,7 +119,11 @@
     if (!type) throw new Error('סצנה ' + (i + 1) + ': צורה לא מוכרת (' + str(d.type, 12) + ')');
     var o = { type: type, text: str(d.text, 60), color: color(d.color), dashed: !!d.dashed };
     if (type === 'arrow' || type === 'line') { o.from = pt(d.from); o.to = pt(d.to); }
-    else {
+    else if (type === 'wire') {
+      // A wire of a circuit: a path through 2 to 12 points, drawn as it is narrated.
+      o.points = list(d.points, 12, pt);
+      if (o.points.length < 2) throw new Error('סצנה ' + (i + 1) + ': חוט צריך לפחות שתי נקודות');
+    } else {
       o.at = pt(d.at);
       if (type === 'box') o.size = Array.isArray(d.size) ? [num(d.size[0], 0.5, 16, 3), num(d.size[1], 0.5, 9, 1.4)] : [3, 1.4];
       if (type === 'circle') o.r = num(d.r, 0.2, 4.5, 0.8);
@@ -176,7 +180,7 @@
   };
   var Big = { int: '∫', iint: '∬', oint: '∮', sum: '∑', prod: '∏' };
   var Words = { lim: 1, sin: 1, cos: 1, tan: 1, ln: 1, log: 1, exp: 1, max: 1, min: 1, det: 1 };
-  var Rel = '=<>≤≥≠≈≡∼∝→←⇒⇔↦∈∉⊂⊆';
+  var Rel = '=<>≤≥≠≈≡∼∝→←⇒⇔↦∈∉⊂⊆∥⊥';
   var Bin = '+-−±∓·×÷∪∩';
 
   function parseTex(src) {
@@ -466,7 +470,9 @@
       var count = s.formulas.length, slot = (H - top - 110) / count;
       s.formulas.forEach(function (f, k) {
         var start = at(k), a = since(t, start, 0.9); if (a <= 0) return;
-        var px = count === 1 ? 64 : count === 2 ? 52 : 44, box = mathBox(ctx, f.tex, px), cy = top + slot * k + slot * 0.42 + box.a / 2;
+        var px = count === 1 ? 64 : count === 2 ? 52 : 44, box = mathBox(ctx, f.tex, px);
+        if (box.w > W - 200) { px = Math.max(20, px * (W - 200) / box.w); box = mathBox(ctx, f.tex, px); }
+        var cy = top + slot * k + slot * 0.42 + box.a / 2;
         var x = (W - box.w) / 2;
         ctx.save();
         // Written from left to right, like on a board.
@@ -495,6 +501,8 @@
         if (st.text) used = textBlock(ctx, st.text, 28, W - 158, y2 + 4, st.tex ? 520 : W - 320);
         if (st.tex) {
           var px2 = Math.min(40, Math.max(26, room * 0.42)), box2 = mathBox(ctx, st.tex, px2);
+          var fit = st.text ? W - 158 - 560 - 96 : W - 158 - 96;
+          if (box2.w > fit) { px2 = Math.max(16, px2 * fit / box2.w); box2 = mathBox(ctx, st.tex, px2); }
           var bx = st.text ? Math.max(96, W - 158 - 560 - box2.w) : W - 158 - box2.w;
           ctx.beginPath(); ctx.rect(bx - 10, y2 - 20, (box2.w + 20) * ease(since(t, at(k), 0.9)), room + 30); ctx.clip();
           box2.draw(ctx, bx, y2 + 28 + box2.a / 3);
@@ -642,7 +650,7 @@
     // The shapes are fitted to the area (up to 1.6 times the grid), so a small drawing doesn't sit in a corner.
     var area = { x: 80, y: top - 6, w: W - 160, h: H - top - 110 }, ext = [16, 9, 0, 0];
     s.shapes.forEach(function (d) {
-      var pts = d.from ? [d.from, d.to] : d.size ? [[d.at[0] - d.size[0] / 2, d.at[1] - d.size[1] / 2], [d.at[0] + d.size[0] / 2, d.at[1] + d.size[1] / 2]]
+      var pts = d.points ? d.points : d.from ? [d.from, d.to] : d.size ? [[d.at[0] - d.size[0] / 2, d.at[1] - d.size[1] / 2], [d.at[0] + d.size[0] / 2, d.at[1] + d.size[1] / 2]]
         : d.r ? [[d.at[0] - d.r, d.at[1] - d.r], [d.at[0] + d.r, d.at[1] + d.r]] : [[d.at[0] - 2, d.at[1] - 0.5], [d.at[0] + 2, d.at[1] + 0.5]];
       pts.forEach(function (q) { ext[0] = Math.min(ext[0], q[0]); ext[1] = Math.min(ext[1], q[1]); ext[2] = Math.max(ext[2], q[0]); ext[3] = Math.max(ext[3], q[1]); });
     });
@@ -651,10 +659,26 @@
     var ox = area.x + area.w / 2 - (ext[0] + ext[2]) / 2 * u, oy = area.y + area.h / 2 - (ext[1] + ext[3]) / 2 * u;
     var P = function (p) { return [ox + p[0] * u, oy + p[1] * u]; };
     s.shapes.forEach(function (d, k) {
-      var a = since(t, at(k), d.type === 'arrow' || d.type === 'line' ? 0.8 : 0.5); if (a <= 0) return;
+      var a = since(t, at(k), d.type === 'arrow' || d.type === 'line' || d.type === 'wire' ? 0.8 : 0.5); if (a <= 0) return;
       var col = d.color ? hue(d.color, k, th) : th.ink, e = ease(a);
       ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 3.5; ctx.lineCap = ctx.lineJoin = 'round'; ctx.setLineDash(d.dashed ? [10, 9] : []);
-      if (d.type === 'arrow' || d.type === 'line') {
+      if (d.type === 'wire') {
+        // Drawn along its length, segment after segment.
+        var Q = d.points.map(P), lens = [], total = 0;
+        for (var w = 1; w < Q.length; w++) { var l = Math.hypot(Q[w][0] - Q[w - 1][0], Q[w][1] - Q[w - 1][1]); lens.push(l); total += l; }
+        var left = total * e;
+        ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(Q[0][0], Q[0][1]);
+        for (var w2 = 1; w2 < Q.length && left > 0; w2++) {
+          var f = Math.min(1, left / (lens[w2 - 1] || 1)); left -= lens[w2 - 1];
+          ctx.lineTo(Q[w2 - 1][0] + (Q[w2][0] - Q[w2 - 1][0]) * f, Q[w2 - 1][1] + (Q[w2][1] - Q[w2 - 1][1]) * f);
+        }
+        ctx.stroke();
+        if (d.text && e > 0.6) {
+          var mid = Q[Math.floor((Q.length - 1) / 2)], nxt = Q[Math.floor((Q.length - 1) / 2) + 1];
+          ctx.globalAlpha *= since(t, at(k) + 0.5, 0.4); ctx.fillStyle = th.ink;
+          textBlock(ctx, d.text, 22, (mid[0] + nxt[0]) / 2 + 130, (mid[1] + nxt[1]) / 2 - 40, 260, { align: 'center' });
+        }
+      } else if (d.type === 'arrow' || d.type === 'line') {
         var A = P(d.from), B = P(d.to), Bx = A[0] + (B[0] - A[0]) * e, By = A[1] + (B[1] - A[1]) * e;
         ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(Bx, By); ctx.stroke(); ctx.setLineDash([]);
         if (d.type === 'arrow' && e > 0.2) {
@@ -670,7 +694,15 @@
         var c = P(d.at), bw = d.size[0] * u, bh = d.size[1] * u;
         ctx.translate(c[0], c[1]); ctx.scale(0.85 + 0.15 * e, 0.85 + 0.15 * e); ctx.globalAlpha *= e;
         ctx.fillStyle = th.card; round(ctx, -bw / 2, -bh / 2, bw, bh, 14); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
-        if (d.text) { ctx.fillStyle = th.ink; var hb = textBlock(ctx, d.text, 24, 0, 0, bw - 24, { measure: true }); textBlock(ctx, d.text, 24, bw / 2 - 12, -hb / 2 - 6, bw - 24, { align: 'center' }); }
+        if (d.text) {
+          ctx.fillStyle = th.ink;
+          ctx.font = '500 24px ' + Fonts.body;
+          var lw = ctx.measureText(d.text.replace(/\$/g, '')).width;
+          if (lw <= bw - 20 && bh >= 40) { var hb = textBlock(ctx, d.text, 24, 0, 0, bw - 24, { measure: true }); textBlock(ctx, d.text, 24, bw / 2 - 12, -hb / 2 - 6, bw - 24, { align: 'center' }); }
+          // A small part (a resistor of a circuit): its label goes next to it, above a wide one and beside a tall one.
+          else if (bw >= bh) { var hs2 = textBlock(ctx, d.text, 22, 0, 0, 240, { measure: true }); textBlock(ctx, d.text, 22, 120, -bh / 2 - hs2 - 10, 240, { align: 'center' }); }
+          else { var hs3 = textBlock(ctx, d.text, 22, 0, 0, 200, { measure: true }); textBlock(ctx, d.text, 22, -bw / 2 - 10, -hs3 / 2 - 6, 200); }
+        }
       } else if (d.type === 'circle') {
         var cc = P(d.at); ctx.globalAlpha *= e;
         ctx.beginPath(); ctx.arc(cc[0], cc[1], d.r * u * (0.7 + 0.3 * e), -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * e); ctx.stroke(); ctx.setLineDash([]);

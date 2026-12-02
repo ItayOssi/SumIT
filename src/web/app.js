@@ -1550,6 +1550,17 @@ function fillLecture(el, s) {
       : 'בסיכום: ה-AI לא פתח את התמלול. "עדכן סיכום" יבנה אותו שוב.';
     items.append(li);
   }
+  // Whether a second AI checked the summary: a check that was skipped or failed says so, instead of passing in silence.
+  const rv = L.review;
+  if (rv && rv.state && L.studyPage) {
+    const li = h('<li class="muted"></li>');
+    const head = rv.state === 'skipped' ? '⚠️ הסיכום לא נבדק על ידי AI נוסף: '
+      : rv.state === 'failed' ? '⚠️ הבדיקה השנייה נכשלה: '
+      : rv.state === 'partial' ? '⚠️ הבדיקה השנייה הושלמה בחלקה: '
+      : 'בדיקה שנייה: ';
+    setEmo(li, head + (rv.text || ''));
+    items.append(li);
+  }
 
   const a = el.querySelector('.actions'); a.innerHTML = '';
   const btn = (ic, text, cls, fn, disabled) => { const b = h(`<button class="${cls}"><span data-ic="${ic}"></span>${text}</button>`); b.onclick = (e) => { e.stopPropagation(); fn(); }; b.disabled = !!disabled; a.append(b); return b; };

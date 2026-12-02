@@ -345,7 +345,8 @@
         case 'explainer': {
           // "סרטון הסבר": a script with no narration (the page times each scene by its text), and no saved videos.
           if (m.op === 'ping') { emit({ type: 'explainer', op: 'ready', available: true, voice: 'gemini' }, 300); break; }
-          if (m.op === 'list') { emit({ type: 'explainer', op: 'list', course: m.course, num: m.num, items: window.DemoVideos || [], hasSummary: true, suggest: ['חוק אום', 'חוקי קירכהוף', 'נגדים בטור ובמקביל', 'מחלק מתח'] }, 250); break; }
+          if (m.op === 'voiceSetup') { emit({ type: 'explainer', op: 'voiceResult', ok: false, text: 'בדמו אין חיבור ל-Azure.' }, 400); break; }
+          if (m.op === 'list') { emit({ type: 'explainer', op: 'list', course: m.course, num: m.num, items: window.DemoVideos || [], hasSummary: true, suggest: ['חוק אום', 'חוקי קירכהוף', 'נגדים בטור ובמקביל', 'מחלק מתח'], questions: [{ id: 'e1', title: 'שאלה 1: זרם בנגד של 4 אוהם', group: 'תרגיל 2' }, { id: 'e2', title: 'שאלה 2: מחלק מתח עם עומס', group: 'תרגיל 2' }] }, 250); break; }
           if (m.op === 'make' || m.op === 'open') {
             const video = JSON.parse(JSON.stringify(DEMO_EXPLAINER)); if (m.op === 'make' && m.principle) video.title = m.principle;
             if (m.op === 'make') { emit({ type: 'explainer', op: 'progress', requestId: m.requestId, step: 1, steps: 3, text: 'כותב את התסריט…' }, 200); emit({ type: 'explainer', op: 'progress', requestId: m.requestId, step: 2, steps: 3, text: 'מקליט את הקריינות…' }, 1000); }

@@ -462,7 +462,8 @@ return out;";
             studyPage = File.Exists(page) ? page : null, exercises = exercises, pointers = pointers, materialFiles = materialFiles,
             lecturePdf = File.Exists(LecturePdfPath(course, num)) ? LecturePdfPath(course, num) : null,
             extraSummaries = ExtraSummaryList(course, num),
-            sources = Dict(Dict(LoadMeta(course), "summarySources"), num.ToString())
+            sources = Dict(Dict(LoadMeta(course), "summarySources"), num.ToString()),
+            review = Dict(Dict(LoadMeta(course), "summaryReviews"), num.ToString())
         };
     }
 

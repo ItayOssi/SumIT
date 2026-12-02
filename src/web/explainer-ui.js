@@ -7,10 +7,13 @@ let explainerDialog = null; // the open dialog: { el, course, num, requestId, pl
 function askExplainer() { send({ type: 'explainer', op: 'ping' }); }
 
 function explainerEvent(m) {
-  if (m.op === 'ready') { explainerInfo = { available: !!m.available, voice: m.voice || '' }; if (S.view === 'course' && S.course && typeof renderLectures === 'function') { try { renderLectures(); } catch { } } return; }
+  if (m.op === 'ready') {
+    explainerInfo = { available: !!m.available, voice: m.voice || '', azure: m.azure || null };
+    if (explainerDialog && !explainerDialog.player && !explainerDialog.busy) explainerHome(); if (S.view === 'course' && S.course && typeof renderLectures === 'function') { try { renderLectures(); } catch { } } return; }
   const d = explainerDialog;
   if (!d) return;
-  if (m.op === 'list' && m.course === d.course && m.num === d.num) { d.items = m.items || []; d.suggest = m.suggest || []; d.hasSummary = !!m.hasSummary; explainerHome(); return; }
+  if (m.op === 'voiceResult') { explainerVoiceResult(m); return; }
+  if (m.op === 'list' && m.course === d.course && m.num === d.num) { d.items = m.items || []; d.suggest = m.suggest || []; d.questions = m.questions || []; d.hasSummary = !!m.hasSummary; explainerHome(); return; }
   if (m.requestId && m.requestId !== d.requestId) return;
   if (m.op === 'progress') { explainerProgress(m.text, m.step / (m.steps || 3)); return; }
   if (m.op === 'error') { d.busy = false; explainerHome(m.text); return; }
@@ -29,7 +32,7 @@ function openExplainer(course, s) {
   const el = h(`<dialog class="explainer-dialog" dir="rtl" aria-labelledby="explainerTitle"><div class="ex-head"><span class="ex-badge">${emo('🎬')}</span>
     <div class="grow"><h2 id="explainerTitle">סרטון הסבר</h2><small class="muted"></small></div><button class="ghost small icon-only" data-close aria-label="סגור"><span data-ic="x"></span></button></div><div class="ex-body"></div></dialog>`);
   el.querySelector('small').textContent = course.name + ' · הרצאה ' + s.num + (s.title ? ' · ' + s.title : '');
-  explainerDialog = { el, course: course.name, num: s.num, title: s.title || '', items: null, suggest: [], requestId: '', busy: false, player: null, style: 'board' };
+  explainerDialog = { el, course: course.name, num: s.num, title: s.title || '', items: null, suggest: [], questions: [], mode: 'principle', question: '', requestId: '', busy: false, player: null, style: 'board' };
   el.querySelector('[data-close]').onclick = () => el.close();
   el.addEventListener('close', () => { explainerStop(); el.remove(); explainerDialog = null; });
   document.body.append(el); icons(el); el.showModal();
@@ -41,9 +44,13 @@ function explainerHome(error) {
   const d = explainerDialog; if (!d) return;
   explainerStop();
   const body = d.el.querySelector('.ex-body');
-  body.innerHTML = `<p class="muted ex-lede">סרטון של דקה או שתיים שמסביר עיקרון אחד מההרצאה, עם המחשה שזזה וקריינות בעברית${explainerInfo && explainerInfo.voice === 'mac' ? ' (בקול של ה-Mac; עם מפתח Gemini הקול טבעי יותר)' : ''}. הוא נבנה מהסיכום של ההרצאה.</p>
-    <label class="ex-field">איזה עיקרון להסביר?<input data-principle maxlength="300" placeholder="למשל: חוק קירכהוף לזרמים, או למה האינטגרל הוא שטח"></label>
-    <div class="ex-chips" data-chips></div>
+  const ex = d.mode === 'exercise';
+  body.innerHTML = `<p class="muted ex-lede">סרטון של דקה או שתיים, עם המחשה שזזה וקריינות בעברית. הוא נבנה מהסיכום של ההרצאה.</p>
+    <div class="ex-voice" data-voice></div>
+    <div class="ex-style" role="radiogroup" aria-label="סוג הסרטון"><span class="muted">מה להסביר:</span><button type="button" data-mode="principle">עיקרון</button><button type="button" data-mode="exercise">פתרון תרגיל</button></div>
+    ${ex ? '<label class="ex-field">איזה תרגיל?<select data-question></select></label>' : ''}
+    <label class="ex-field">${ex ? 'מה להדגיש? (לא חובה)' : 'איזה עיקרון להסביר?'}<input data-principle maxlength="300" placeholder="${ex ? 'למשל: רק סעיף ב, או למה מכבים את מקור הזרם' : 'למשל: חוק קירכהוף לזרמים, או דוגמה פתורה של שקול תבנין'}"></label>
+    ${ex ? '' : '<div class="ex-chips" data-chips></div>'}
     <div class="ex-style" role="radiogroup" aria-label="מראה"><span class="muted">מראה:</span><button type="button" data-style="board">לוח כהה</button><button type="button" data-style="light">דף בהיר</button></div>
     <p class="ex-error" data-error hidden></p>
     <div class="row"><button class="primary" data-make><span data-ic="sparkles"></span>צור סרטון</button></div>
@@ -51,23 +58,42 @@ function explainerHome(error) {
     <div class="ex-list" data-list></div>`;
   icons(body);
   const input = body.querySelector('[data-principle]');
+  if (d.draft) input.value = d.draft;
+  input.oninput = () => { d.draft = input.value; };
   const chips = body.querySelector('[data-chips]');
-  (d.suggest || []).forEach(t => { const c = h('<button type="button" class="preset"></button>'); c.textContent = t; c.onclick = () => { input.value = t; input.focus(); }; chips.append(c); });
+  if (chips) (d.suggest || []).forEach(t => { const c = h('<button type="button" class="preset"></button>'); c.textContent = t; c.onclick = () => { input.value = d.draft = t; input.focus(); }; chips.append(c); });
+  const pick = body.querySelector('[data-question]');
+  if (pick) {
+    const qs = d.questions || [];
+    if (!qs.length) { const o = document.createElement('option'); o.value = ''; o.textContent = d.items ? 'אין תרגילים בסיכום של ההרצאה' : 'טוען…'; pick.append(o); pick.disabled = true; }
+    let group = null;
+    qs.forEach(q => {
+      if (!group || group.label !== (q.group || '')) { group = document.createElement('optgroup'); group.label = q.group || ''; pick.append(group); }
+      const o = document.createElement('option'); o.value = q.id; o.textContent = q.title; group.append(o);
+    });
+    if (qs.length) { if (!qs.some(q => q.id === d.question)) d.question = qs[0].id; pick.value = d.question; }
+    pick.onchange = () => { d.question = pick.value; };
+  }
+  body.querySelectorAll('[data-mode]').forEach(b => {
+    b.className = 'preset'; b.setAttribute('aria-pressed', String(b.dataset.mode === d.mode));
+    b.onclick = () => { if (d.mode !== b.dataset.mode) { d.mode = b.dataset.mode; d.draft = ''; explainerHome(); } };
+  });
   body.querySelectorAll('[data-style]').forEach(b => {
     b.className = 'preset'; b.setAttribute('aria-pressed', String(b.dataset.style === d.style));
     b.onclick = () => { d.style = b.dataset.style; body.querySelectorAll('[data-style]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.style === d.style))); };
   });
+  explainerVoiceRow(body.querySelector('[data-voice]'));
   const err = body.querySelector('[data-error]');
   if (error) { err.hidden = false; err.textContent = error; }
   if (d.items && d.hasSummary === false) { err.hidden = false; err.textContent = 'לסרטון צריך סיכום של ההרצאה. צור קודם את הסיכום.'; }
   const make = body.querySelector('[data-make]');
   const go = () => {
     const principle = input.value.trim();
-    if (principle.length < 2) { input.focus(); return; }
+    if (ex ? !d.question : principle.length < 2) { (ex ? pick : input).focus(); return; }
     d.busy = true; d.requestId = 'ex' + Date.now();
     make.disabled = true; err.hidden = true;
     explainerProgress('שולח…', 0.05);
-    send({ type: 'explainer', op: 'make', requestId: d.requestId, course: d.course, num: d.num, principle, style: d.style });
+    send({ type: 'explainer', op: 'make', requestId: d.requestId, course: d.course, num: d.num, principle, style: d.style, mode: d.mode, question: ex ? d.question : '' });
   };
   make.onclick = go;
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
@@ -89,6 +115,54 @@ function explainerHome(error) {
     });
   }
   setTimeout(() => input.focus(), 30);
+}
+
+// The narration: which voice reads, and connecting Azure's natural Hebrew voices (הילה, אברי) with the student's key.
+function explainerVoiceRow(box) {
+  const d = explainerDialog, info = explainerInfo || {}, az = info.azure;
+  const names = { hila: 'הילה', avri: 'אברי' };
+  const now = az ? 'Azure, בקול של ' + names[az.voice] : info.voice === 'gemini' ? 'Gemini (ואם המכסה נגמרת, ה-Mac)' : 'הקול של ה-Mac';
+  box.innerHTML = `<div class="row"><span class="muted">הקריינות: <b></b></span><button type="button" class="ghost small" data-open></button></div>
+    <div class="ex-voice-panel" hidden>
+      <p class="muted small">קול עברי טבעי של Microsoft Azure, עם מפתח משלך. ב-<b dir="ltr">portal.azure.com</b> יוצרים משאב <b dir="ltr">Speech</b> בתוכנית החינמית <b dir="ltr">Free F0</b>, ומעתיקים מ-<b dir="ltr">Keys and Endpoint</b> את <b dir="ltr">Key 1</b> ואת ה-<b dir="ltr">Location/Region</b>. המפתח נשמר מוצפן במחשב הזה בלבד.</p>
+      <label class="ex-field"><span>מפתח: <bdi dir="ltr">Key 1</bdi></span><input type="password" data-key autocomplete="off" spellcheck="false" dir="ltr"></label>
+      <label class="ex-field"><span>אזור: <bdi dir="ltr">Location/Region</bdi></span><input data-region dir="ltr" spellcheck="false" placeholder="westeurope"></label>
+      <div class="ex-style" role="radiogroup" aria-label="קול"><span class="muted">קול:</span><button type="button" data-v="hila">הילה</button><button type="button" data-v="avri">אברי</button></div>
+      <p class="ex-error" data-verr hidden></p>
+      <div class="row"><button class="primary small" data-save>חבר ובדוק</button>${az ? '<button class="ghost small" data-forget>נתק</button>' : ''}</div>
+    </div>`;
+  box.querySelector('b').textContent = now;
+  const panel = box.querySelector('.ex-voice-panel'), open = box.querySelector('[data-open]');
+  open.textContent = az ? 'שנה' : 'קול טבעי יותר (Azure)';
+  open.onclick = () => { panel.hidden = !panel.hidden; if (!panel.hidden) box.querySelector(az ? '[data-region]' : '[data-key]').focus(); };
+  if (d.voiceOpen) panel.hidden = false;
+  const key = box.querySelector('[data-key]'), region = box.querySelector('[data-region]');
+  if (az) { key.placeholder = 'נשמר. השאר ריק כדי להשאיר אותו'; region.value = az.region; }
+  let pick = (az && az.voice) || 'hila';
+  const marks = () => box.querySelectorAll('[data-v]').forEach(b => { b.className = 'preset'; b.setAttribute('aria-pressed', String(b.dataset.v === pick)); });
+  box.querySelectorAll('[data-v]').forEach(b => { b.onclick = () => { pick = b.dataset.v; marks(); }; });
+  marks();
+  const save = box.querySelector('[data-save]');
+  save.onclick = () => {
+    save.disabled = true; save.textContent = 'בודק…'; box.querySelector('[data-verr]').hidden = true; d.voiceOpen = true;
+    send({ type: 'explainer', op: 'voiceSetup', key: key.value.trim(), region: region.value.trim(), voice: pick });
+  };
+  const forget = box.querySelector('[data-forget]');
+  if (forget) forget.onclick = () => { d.voiceOpen = false; send({ type: 'explainer', op: 'voiceForget' }); };
+}
+
+function explainerVoiceResult(m) {
+  const d = explainerDialog, box = d && d.el.querySelector('[data-voice]');
+  if (!box) return;
+  if (m.ok) {
+    d.voiceOpen = false;
+    if (m.sample) { try { const ctx = new AudioContext(); explainerAudioBuffer(ctx, m.sample).then(b => { if (!b) return; const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(); s.onended = () => ctx.close(); }); } catch { } }
+    if (typeof toast === 'function') toast(m.text);
+    return;   // the "ready" that follows draws the row again
+  }
+  const err = box.querySelector('[data-verr]'), save = box.querySelector('[data-save]');
+  if (err) { err.hidden = false; err.textContent = m.text; }
+  if (save) { save.disabled = false; save.textContent = 'חבר ובדוק'; }
 }
 
 function explainerProgress(text, frac) {
@@ -135,8 +209,12 @@ async function explainerPlay(m) {
   if (P.buffer) video.duration = Math.max(video.duration, P.buffer.duration + 0.8);
   if (d.player !== P) return;
   const note = body.querySelector('[data-note]');
-  note.textContent = m.voice === 'gemini' ? 'הקריינות: Gemini.' : m.voice === 'mac' ? 'הקריינות: הקול של ה-Mac.' : 'בלי קריינות: הכתוביות מראות את הטקסט.';
-  if (m.fresh && m.voice === 'mac' && explainerInfo && explainerInfo.voice === 'gemini') note.textContent += ' Gemini לא ענה, אז ה-Mac הקריא.';
+  note.textContent = m.voice === 'azure' ? 'הקריינות: Azure' + (m.voiceName ? ', בקול של ' + m.voiceName : '') + '.' : m.voice === 'gemini' ? 'הקריינות: Gemini.' : m.voice === 'mac' ? 'הקריינות: הקול של ה-Mac.' : 'בלי קריינות: הכתוביות מראות את הטקסט.';
+  if (m.voice === 'mac' && m.voiceWhy === 'quota') note.textContent = 'הקריינות: הקול של ה-Mac, כי המכסה של Gemini לקריינות נגמרה. בחשבון החינמי של Gemini יש מעט קריאות כאלה, ולפעמים אין בכלל; קול טבעי יותר: חיוב בפרויקט של המפתח ב-Google AI Studio (כמה סנטים לסרטון), או הקול המשופר של כרמית: הגדרות המערכת > נגישות > תוכן מדובר > קול המערכת > ניהול קולות.';
+  else if (m.voiceWhy === 'azure-key') note.textContent += ' Azure לא קיבל את המפתח, אז הקול הוחלף. חבר אותו שוב מהמסך הראשי של החלון.';
+  else if (m.voiceWhy === 'azure-quota') note.textContent += ' המכסה של Azure נגמרה לעכשיו, אז הקול הוחלף.';
+  else if (m.voiceWhy === 'azure-error') note.textContent += ' Azure לא ענה הפעם, אז הקול הוחלף.';
+  else if (m.voice === 'mac' && m.voiceWhy === 'error') note.textContent = 'הקריינות: הקול של ה-Mac, כי Gemini לא הצליח להקריא הפעם.';
   const seek = body.querySelector('[data-seek]');
   seek.oninput = () => { explainerSeek(seek.value / 1000 * video.duration); };
   body.querySelector('[data-subs]').onchange = (e) => { P.subs = e.target.checked; explainerFrame(); };

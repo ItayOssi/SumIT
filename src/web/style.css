@@ -2444,7 +2444,12 @@ body.poster-splash .splash .track i { background: linear-gradient(90deg, #ff7eb6
 .ex-badge { font-size: 26px; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: var(--surface-2); }
 .ex-lede { margin: 6px 0 14px; line-height: 1.65; }
 .ex-field { display: grid; gap: 6px; font-weight: 600; }
-.ex-field input { font: inherit; font-weight: 400; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.ex-field input, .ex-field select { font: inherit; font-weight: 400; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.ex-voice { margin: 4px 0 12px; }
+.ex-voice > .row { align-items: center; gap: 10px; }
+.ex-voice-panel { margin-top: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); display: grid; gap: 10px; }
+.ex-voice-panel p { margin: 0; }
+.ex-voice-panel .ex-field input { background: var(--surface); }
 .ex-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 .ex-chips:empty { display: none; }
 .ex-style { display: flex; align-items: center; gap: 6px; margin: 12px 0; }

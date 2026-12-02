@@ -478,8 +478,22 @@ if ($env:FAKE_NAME -eq 'codex' -and $m.Success) {
             string html = File.ReadAllText(app.StudyPagePath(course, 1));
             check("a reviewer's correction is made in the page itself, quietly", note != null && note.Contains("תיקן") && html.Contains("התשובה היא 7") && !html.Contains("התשובה היא 5") && html.Contains("<h1>סיכום</h1>") && !html.Contains("בדיקה שנייה"));
             check("what could not be quoted stays as a small closed note", html.Contains("הערות לבדיקה") && !html.Contains("<section id=\"second-opinion"));
+            Func<Dictionary<string, object>> reviewState = () => Dict(Dict(app.LoadMeta(course), "summaryReviews"), "1") ?? new Dictionary<string, object>();
+            check("the review is kept for the lecture card", Str(reviewState(), "state") == "done" && Str(reviewState(), "text").Contains("תיקן"));
+            // A reviewer that answers with an explanation where code or a formula stood: that is a note, never a replacement.
+            File.WriteAllText(app.StudyPagePath(course, 1), "<html><body><pre><code>for (i = 0; i &lt; realSpins; i++)\n  leftPower *= 10;</code></pre><p>$x^2=4$</p><p>שאלה 3: התשובה היא 8</p></body></html>");
+            Environment.SetEnvironmentVariable("FAKE_REPLY", "{\"verdict\":\"issues\",\"issues\":[{\"where\":\"שאלה 3(ב)\",\"problem\":\"חזקה מיותרת\",\"old\":\"leftPower *= 10;\",\"new\":\"אין לחשב חזקה שאינה נחוצה ב-int, אפשר לבצע הזזות בודדות\"},{\"where\":\"שאלה 2\",\"problem\":\"נוסחה\",\"old\":\"x^2=4\",\"new\":\"כאן צריך להופיע ריבוע של שני הצדדים ולא רק של אחד\"},{\"where\":\"שאלה 3\",\"problem\":\"חישוב\",\"old\":\"התשובה היא 8\",\"new\":\"התשובה היא 9\"}]}");
+            note = Run(() => app.SecondOpinion(course, 1, "claude"));
+            html = File.ReadAllText(app.StudyPagePath(course, 1));
+            check("an explanation is never pasted over code or a formula", html.Contains("leftPower *= 10;</code>") && html.Contains("$x^2=4$") && html.Contains("התשובה היא 9") && html.Contains("אין לחשב חזקה"));
+            check("a fix in code that is code is still made", !HitStudent.UnsafeReviewFix("<pre>x = 1;</pre>", 5, "x = 1;", "x = 2; /* תיקון */"));
+            // "ok" with nothing checked is not a review.
             Environment.SetEnvironmentVariable("FAKE_REPLY", "{\"verdict\":\"ok\",\"issues\":[]}");
-            File.WriteAllText(app.StudyPagePath(course, 1), html.Replace("התשובה היא 7", "התשובה היא 7 (בדיקה)"));
+            File.WriteAllText(app.StudyPagePath(course, 1), "<html><body><p>שאלה 2: התשובה היא 7</p></body></html>");
+            note = Run(() => app.SecondOpinion(course, 1, "claude"));
+            check("an \"ok\" that lists nothing it checked is refused", note.Contains("לא החזיר בדיקה תקינה") && Str(reviewState(), "state") == "failed");
+            Environment.SetEnvironmentVariable("FAKE_REPLY", "{\"checked\":[{\"where\":\"שאלה 2\",\"how\":\"חישוב חוזר\"}],\"verdict\":\"ok\",\"issues\":[]}");
+            File.WriteAllText(app.StudyPagePath(course, 1), html.Replace("התשובה היא 9", "התשובה היא 9 (בדיקה)"));
             note = Run(() => app.SecondOpinion(course, 1, "claude"));
             html = File.ReadAllText(app.StudyPagePath(course, 1));
             check("a clean check says so and clears the old note", note.Contains("לא מצא טעויות") && !html.Contains("הערות לבדיקה"));
@@ -487,7 +501,7 @@ if ($env:FAKE_NAME -eq 'codex' -and $m.Success) {
             note = Run(() => app.SecondOpinion(course, 1, "claude"));
             check("unchanged review reuses cached result", note.Contains("לא מצא טעויות"));            Environment.SetEnvironmentVariable("FAKE_REPLY", null);
             app.codexSignedIn = false; app.geminiSignedOverride = false;
-            check("with no other AI the check is skipped", Run(() => app.SecondOpinion(course, 1)) == null);
+            check("with no other AI the check is skipped, and the card says so", Run(() => app.SecondOpinion(course, 1)) == null && Str(reviewState(), "state") == "skipped");
 
             // The real thing, when asked for: a tiny question through the ChatGPT subscription that is signed in on this PC.
             string realCodex = Environment.GetEnvironmentVariable("SUMIT_REAL_CODEX");

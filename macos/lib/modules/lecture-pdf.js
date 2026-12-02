@@ -276,7 +276,10 @@ module.exports = {
               if (note) this.SectionStatus(course, num, note, true, false);
             } catch (ex) {
               this.SectionStatus(course, num, 'הביקורת לא הושלמה: ' + Trunc(ex.message || String(ex), 100), true, false);
+              this.RememberReview(course, num, 'failed', 'הביקורת לא הושלמה: ' + Trunc(ex.message || String(ex), 100));
             }
+          } else {
+            this.RememberReview(course, num, 'skipped', 'אין AI נוסף מחובר (ChatGPT או Gemini) שיבדוק את הסיכום');
           }
           printing = true;
           phaseText = 'מכין את קובץ ה-PDF...';

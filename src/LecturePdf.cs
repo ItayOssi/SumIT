@@ -215,8 +215,9 @@ partial class HitStudent
                 {
                     phaseText = "AI נוסף בודק את הפתרונות...";
                     SectionStatus(course, num, phaseText, true, false);
-                    try { string note = await SecondOpinion(course, num, result.Provider); if (note != null) SectionStatus(course, num, note, true, false); } catch (Exception ex) { SectionStatus(course, num, "הביקורת לא הושלמה: " + Trunc(ex.Message, 100), true, false); }
+                    try { string note = await SecondOpinion(course, num, result.Provider); if (note != null) SectionStatus(course, num, note, true, false); } catch (Exception ex) { SectionStatus(course, num, "הביקורת לא הושלמה: " + Trunc(ex.Message, 100), true, false); RememberReview(course, num, "failed", "הביקורת לא הושלמה: " + Trunc(ex.Message, 100)); }
                 }
+                else RememberReview(course, num, "skipped", "אין AI נוסף מחובר (ChatGPT או Gemini) שיבדוק את הסיכום");
                 result = await EnsureCompleteQuestions(key, course, num, result, s => { phaseText = s; SectionStatus(course, num, s, true, false); });
                 if (!result.Error) {
                     printing = true; phaseText = "מכין את קובץ ה-PDF...";
