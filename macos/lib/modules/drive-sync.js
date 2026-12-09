@@ -68,6 +68,53 @@ function SyncPlan(local, remote, base) {
   return plan;
 }
 
+// A course's own record (.hit-student.json: its lectures, notes and summary details) is rewritten by the app on every
+// computer, by a Moodle refresh too. When both sides changed it, keeping one and setting the other aside lost the
+// lectures that the other computer added, so the two are merged instead, against the version of the last sync.
+const MergeRel = /(^|\/)\.hit-student\.json$/;
+const MergeCopyRel = /(^|\/)\.hit-student \(מ-Drive [^)\/]*\)\.json$/;
+const plainObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const byNum = (arr) => Array.isArray(arr) && arr.length > 0 && arr.every(x => plainObj(x) && Number.isInteger(x.num));
+
+// Three-way merge of JSON values. base undefined: not known (the first sync), so nothing counts as deleted.
+// Where both changed the same value, this computer's wins.
+function MergeJson(base, mine, theirs) {
+  if (same(mine, theirs)) return mine;
+  if (base !== undefined && same(mine, base)) return theirs;
+  if (base !== undefined && same(theirs, base)) return mine;
+  if (mine === undefined) return theirs;
+  if (theirs === undefined) return mine;
+  if (plainObj(mine) && plainObj(theirs)) {
+    const out = {};
+    for (const k of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
+      const v = MergeJson(plainObj(base) ? base[k] : undefined, mine[k], theirs[k]);
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  if (Array.isArray(mine) && Array.isArray(theirs)) {
+    // Rows with a number (the lectures): merged row by row.
+    if ((byNum(mine) || !mine.length) && (byNum(theirs) || !theirs.length)) {
+      const index = (arr) => new Map((Array.isArray(arr) ? arr : []).filter(x => plainObj(x) && Number.isInteger(x.num)).map(x => [x.num, x]));
+      const B = index(base), M = index(mine), T = index(theirs), out = [];
+      for (const n of new Set([...M.keys(), ...T.keys()])) {
+        const v = MergeJson(base === undefined ? undefined : B.get(n), M.get(n), T.get(n));
+        if (v !== undefined) out.push(v);
+      }
+      return out.sort((x, y) => x.num - y.num);
+    }
+    // Lists of plain values (the Moodle items already seen): both sides' additions, without what either removed.
+    if (mine.concat(theirs).every(x => x === null || typeof x !== 'object')) {
+      const gone = new Set((Array.isArray(base) ? base : []).filter(x => !mine.includes(x) || !theirs.includes(x)));
+      const out = [];
+      for (const x of mine.concat(theirs)) if (!gone.has(x) && !out.includes(x)) out.push(x);
+      return out;
+    }
+  }
+  return mine;
+}
+
 // "סיכום.html" -> "סיכום (מ-Drive 13.11 21-40).html": the other side's version of a file changed on both.
 function ConflictName(rel, when) {
   const d = when || new Date(), ext = path.posix.extname(rel), stem = rel.slice(0, rel.length - ext.length);
@@ -136,7 +183,7 @@ function SyncableSettings(settings) {
 }
 
 module.exports = {
-  SyncPlan, ConflictName, SyncableSettings, ClientSecret, IdTokenProfile, DonePage,
+  SyncPlan, ConflictName, SyncableSettings, ClientSecret, IdTokenProfile, DonePage, MergeJson,
   methods: {
     DrivePlan(local, remote, base) { return SyncPlan(local, remote, base); },
     DriveConflictName(rel, when) { return ConflictName(rel, when); },
@@ -420,6 +467,20 @@ module.exports = {
       try { await require('electron').shell.trashItem(full); } catch { fs.rmSync(full, { force: true }); }
     },
 
+    // An older sync kept the other computer's course record next to this one, as ".hit-student (מ-Drive …).json", and the
+    // app never read it, so the lectures in it were not shown. Its content goes into the record, and the copy to the Trash.
+    async DriveMergeCopy(root, rel) {
+      const copy = path.join(root, ...rel.split('/')), file = path.join(path.dirname(copy), '.hit-student.json');
+      if (!IsInside(copy, root)) return;
+      let theirs, mine;
+      try { theirs = JSON.parse(readText(copy)); } catch { return; }
+      try { mine = fileExists(file) ? JSON.parse(readText(file)) : {}; } catch { return; }
+      if (!plainObj(theirs) || !plainObj(mine)) return;
+      const merged = MergeJson(undefined, mine, theirs);
+      if (!same(merged, mine)) writeText(file, JSON.stringify(merged));
+      await this.DriveTrashLocal(copy);
+    },
+
     // The settings that travel: written into the synced folder when they changed here, taken from it when another computer changed them.
     DriveSettingsOut(root) {
       const photo = fileExists(this.ProfileImageFile) ? md5(fs.readFileSync(this.ProfileImageFile)) : '';
@@ -474,7 +535,13 @@ module.exports = {
         for (const r of Object.keys(state.files)) if (WorkRel.test(r)) delete state.files[r];
         // A computer that joins an account takes the settings that are there first; its own go up from the next sync.
         if (!remote.files[SettingsRel] || state.files[SettingsRel]) this.DriveSettingsOut(root);
-        const local = this.DriveScanLocal(root, state.files);
+        let local = this.DriveScanLocal(root, state.files);
+        // Versions of a course record that an older sync set aside: their lectures go back into the record, and the copy to the Trash.
+        const copies = Object.keys(local).filter(r => MergeCopyRel.test(r) && !local[r].busy);
+        if (copies.length) {
+          for (const r of copies) await this.DriveMergeCopy(root, r);
+          local = this.DriveScanLocal(root, state.files);
+        }
         const busy = new Set(Object.keys(local).filter(r => local[r].busy));
         for (const r of busy) delete local[r];
         const plan = SyncPlan(local, remote.files, state.files).filter(p => !busy.has(p.rel));
@@ -488,7 +555,12 @@ module.exports = {
         let done = 0, fatal = null;
         const step = () => { done++; if (done % 5 === 0 || done === work.length) this.DriveSend({ busy: true, progress: { done, total: work.length } }); };
         for (const p of plan) {
-          if (p.act === 'same') { const L = local[p.rel], R = remote.files[p.rel]; state.files[p.rel] = { id: R.id, md5: L.md5, size: L.size, mtime: L.mtime }; counts.same++; }
+          if (p.act === 'same') {
+            const L = local[p.rel], R = remote.files[p.rel], had = state.files[p.rel];
+            state.files[p.rel] = { id: R.id, md5: L.md5, size: L.size, mtime: L.mtime };
+            if (MergeRel.test(p.rel)) state.files[p.rel].text = had && had.md5 === L.md5 && had.text ? had.text : readText(path.join(root, ...p.rel.split('/')));
+            counts.same++;
+          }
           else if (p.act === 'forget') delete state.files[p.rel];
         }
         // The files that move go a few at a time; a sign-in that ran out stops all of them.
@@ -500,11 +572,24 @@ module.exports = {
             if (p.act === 'upload') {
               const r = await this.DriveUpload(p.rel, fs.readFileSync(full), R ? R.id : '', ctx);
               state.files[p.rel] = { id: r.id, md5: r.md5Checksum || L.md5, size: L.size, mtime: L.mtime }; counts.up++;
+              if (MergeRel.test(p.rel)) state.files[p.rel].text = readText(full);
             } else if (p.act === 'download') {
               const buf = await this.DriveDownload(R.id);
               mkdirp(path.dirname(full)); const tmp = full + '.sumit-download'; fs.writeFileSync(tmp, buf); fs.renameSync(tmp, full);
               const st = fs.statSync(full);
               state.files[p.rel] = { id: R.id, md5: md5(buf), size: st.size, mtime: Math.round(st.mtimeMs) }; counts.down++;
+              if (MergeRel.test(p.rel)) state.files[p.rel].text = buf.toString('utf8');
+            } else if (p.act === 'conflict' && MergeRel.test(p.rel)) {
+              // A course record changed on both: one record with what each computer added.
+              const buf = await this.DriveDownload(R.id), had = state.files[p.rel];
+              const parse = (t) => { try { return JSON.parse(t); } catch { return undefined; } };
+              const theirs = parse(buf.toString('utf8')), mine = parse(readText(full));
+              const merged = theirs === undefined ? mine : mine === undefined ? theirs : MergeJson(had && had.text ? parse(had.text) : undefined, mine, theirs);
+              const text = JSON.stringify(merged), out = Buffer.from(text, 'utf8');
+              const tmp = full + '.sumit-download'; fs.writeFileSync(tmp, out); fs.renameSync(tmp, full);
+              const up = await this.DriveUpload(p.rel, out, R.id, ctx), st = fs.statSync(full);
+              state.files[p.rel] = { id: up.id || R.id, md5: up.md5Checksum || md5(out), size: st.size, mtime: Math.round(st.mtimeMs), text };
+              counts.merged = (counts.merged || 0) + 1;
             } else if (p.act === 'deleteLocal') {
               await this.DriveTrashLocal(full); delete state.files[p.rel]; counts.deleted++;
             } else if (p.act === 'deleteRemote') {

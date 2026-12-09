@@ -2464,6 +2464,22 @@ async function runDriveTests(app, root, check) {
   const downloaded = JSON.stringify({ installed: { client_id: 'id.apps.googleusercontent.com', client_secret: 'GOCSPX-abc', redirect_uris: ['http://localhost'] } });
   check('the client secret is sent bare, also when the whole downloaded client JSON was stored', D.ClientSecret(downloaded) === 'GOCSPX-abc' && D.ClientSecret(' GOCSPX-abc\n') === 'GOCSPX-abc' && D.ClientSecret('{oops') === '' && D.ClientSecret('') === '');
 
+  // A course record changed on two computers: merged, not one of them set aside.
+  {
+    const L = (n, extra) => Object.assign({ num: n, title: 'הרצאה ' + n, date: '', due: '' }, extra || {});
+    const base = { lectures: [L(1), L(2)], knownItems: ['a', 'b'], summaryWriters: { 1: 'claude' }, setupDone: true };
+    const mine = { lectures: [L(1), L(2), L(3)], knownItems: ['a', 'b', 'c'], summaryWriters: { 1: 'claude', 3: 'openai' }, setupDone: true };
+    const theirs = { lectures: [L(1), L(2, { due: '2026-12-20' }), L(4)], knownItems: ['b', 'd'], summaryWriters: { 1: 'claude', 4: 'claude' }, setupDone: true, courseId: 7 };
+    const m = D.MergeJson(base, mine, theirs);
+    check('a course record changed on two computers keeps the lectures each one added, and the other\'s changes to a lecture', m.lectures.map(x => x.num).join() === '1,2,3,4' && m.lectures[1].due === '2026-12-20'
+      && m.summaryWriters[3] === 'openai' && m.summaryWriters[4] === 'claude' && m.courseId === 7);
+    check('an item one computer removed stays removed, and items both added are kept once', m.knownItems.join() === 'b,c,d');
+    const del = D.MergeJson({ lectures: [L(1), L(2)] }, { lectures: [L(1)] }, { lectures: [L(1), L(2), L(3)] });
+    check('a lecture deleted on one computer stays deleted when the other did not change it', del.lectures.map(x => x.num).join() === '1,3');
+    const first = D.MergeJson(undefined, { lectures: [L(1)], x: 1 }, { lectures: [L(2)], x: 2 });
+    check('with no earlier version (the first sync) nothing is lost, and this computer wins where both set a value', first.lectures.map(x => x.num).join() === '1,2' && first.x === 1);
+  }
+
   // Two computers, one Google account, through the fake Google.
   const g = fakeGoogle();
   await new Promise(r => g.server.listen(0, '127.0.0.1', r));
@@ -2552,6 +2568,30 @@ async function runDriveTests(app, root, check) {
     const c6 = await app.DriveSync();
     check('a file deleted on one computer goes to Drive\'s trash and to the Trash of the other', c5.deleted === 1 && c6.deleted === 1 && trashed.some(f => f.endsWith(path.join('הרצאה 2', 'סיכום.html')))
       && Array.from(g.files.values()).some(f => f.trashed && f.name === 'סיכום.html'));
+
+    // The course record: lectures added on each computer between two syncs reach both, with no copy set aside.
+    const rec = 'קורסים/מבני נתונים/.hit-student.json', recOf = (dir) => JSON.parse(readText(path.join(dir, ...rec.split('/'))));
+    const lec = (...ns) => JSON.stringify({ lectures: ns.map(n => ({ num: n, title: 'הרצאה ' + n, date: '', due: '' })), setupDone: true });
+    useA(); put(A, rec, lec(1)); await app.DriveSync();
+    useB(); await app.DriveSync();
+    put(B, rec, lec(1, 2)); put(A, rec, JSON.stringify(Object.assign(JSON.parse(lec(1, 3)), { knownItems: ['x'] })));
+    useB(); await app.DriveSync();
+    useA(); const cm = await app.DriveSync();
+    useB(); await app.DriveSync();
+    check('lectures added on two computers between syncs reach both, merged into one record', cm.merged === 1 && cm.conflicts === 0
+      && recOf(A).lectures.map(x => x.num).join() === '1,2,3' && recOf(B).lectures.map(x => x.num).join() === '1,2,3' && recOf(B).knownItems[0] === 'x'
+      && !fs.readdirSync(path.join(A, 'קורסים', 'מבני נתונים')).some(n => n.includes('מ-Drive')));
+    // A record an older version set aside next to the real one: its lectures come back, and the copy goes to the Trash.
+    useA(); put(A, 'קורסים/מבני נתונים/.hit-student (מ-Drive 14.11 23-55).json', lec(1, 7));
+    trashed.length = 0;
+    await app.DriveSync();
+    check('a record set aside by an older sync is merged back and the copy goes to the Trash', recOf(A).lectures.map(x => x.num).join() === '1,2,3,7' && trashed.some(f => f.includes('(מ-Drive 14.11 23-55)')));
+    // A lecture folder with files that the record does not name shows as a lecture again.
+    put(A, 'קורסים/מבני נתונים/הרצאות/הרצאה 9/סיכום הרצאה/סיכום הרצאה.pdf', 'pdf');
+    check('a lecture folder that came without its line in the record is shown as a lecture again', app.ManualLectures('מבני נתונים').some(x => x.num === 9) && recOf(A).lectures.some(x => x.num === 9));
+    fs.rmSync(path.join(A, 'קורסים', 'מבני נתונים', 'הרצאות', 'הרצאה 9'), { recursive: true, force: true });
+    const recFull = path.join(A, ...rec.split('/')); fs.writeFileSync(recFull, lec(1, 2, 3, 7)); fs.utimesSync(recFull, old, old);
+    await app.DriveSync({ allowDeletes: true });
 
     // Many deletes at once (a wrong folder, say) stop the sync until the student says yes.
     useA();

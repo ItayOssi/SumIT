@@ -136,6 +136,17 @@ module.exports = {
     ManualLectures(course) {
       const meta = this.LoadMeta(course);
       const rows = Array.isArray(meta.lectures) ? meta.lectures.filter(x => x && typeof x === 'object') : [];
+      // A lecture folder with files that the list does not name (it came from another computer whose list was lost
+      // in a sync) is a lecture: it is added back, so its summaries show.
+      try {
+        const have = new Set(rows.map(r => Int(r, 'num'))), found = [];
+        const dir = path.join(this.CourseDir(course), 'הרצאות');
+        for (const e of dirExists(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
+          const m = e.isDirectory() && /^הרצאה (\d{1,3})$/.exec(e.name), n = m ? parseInt(m[1], 10) : 0;
+          if (n >= 1 && n <= 200 && !have.has(n) && this.CountFiles(path.join(dir, e.name)) > 0) found.push({ num: n, title: 'הרצאה ' + n, date: '', due: '' });
+        }
+        if (found.length) { rows.push(...found); meta.lectures = rows; meta.setupDone = true; this.SaveMeta(course, meta); }
+      } catch { }
       for (const r of rows) this.MigrateOldSummary(course, Int(r, 'num'));
       return rows
         .slice()
@@ -286,7 +297,11 @@ module.exports = {
       if (p.length === 0) return;
       const full = path.resolve(p), ext = path.extname(full).toLowerCase();
       if (!(IsInside(full, this.StudyRoot) || IsInside(full, this.AppRoot)) || !fileExists(full) || (ext !== '.html' && ext !== '.pdf')) return;
-      if (ext === '.html') this.PrepareStudyPage(full);
+      if (ext === '.html') {
+        this.PrepareStudyPage(full);
+        // The book layout's files are not synced (the app makes them again): on another computer they are put back here.
+        try { if (typeof this.AddBookLayout === 'function' && /data-sumit-(book|diagrams)/.test(fs.readFileSync(full, 'utf8'))) this.AddBookLayout(full); } catch { }
+      }
       this.PlaceSite(m);
       this.site.navigate(pathToFileURL(full).href);
       this.setPanelVisible('site', true);
