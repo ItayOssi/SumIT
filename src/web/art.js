@@ -43,6 +43,7 @@ const IC = {
   user: svgI('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
   send: svgI('<path d="M20 12H5"/><path d="m11 6-6 6 6 6"/>'),
   chart: svgI('<path d="M4 20V11"/><path d="M10 20V5"/><path d="M16 20v-6"/><path d="M21 20H3"/>'),
+  breath: svgI('<rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="20" cy="9.5" r="2.2" fill="currentColor" stroke="none"/>'),
   clock: svgI('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   bell: svgI('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'),
   spin: svgI('<path d="M21 12a9 9 0 1 1-6.2-8.56"/>', 'class="spin-ic"'),

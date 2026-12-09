@@ -10,6 +10,7 @@
   const STALE_MS = 10 * 60 * 1000;   // a phase that ended this long ago is not followed by an automatic break
 
   const SOUNDS = ['bell', 'soft', 'beep'];
+  const BREATH_LIMITS = [3, 8];   // seconds of each side of the box
   const clamp = (v, [lo, hi], d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
   // The student's settings, with every missing or invalid value replaced by the classic one.
@@ -25,6 +26,7 @@
       rounds: custom ? clamp(c.rounds, LIMITS.rounds, PRESETS.classic.rounds) : base.rounds,
       auto: c.auto !== false, sound: c.sound !== false, notify: c.notify !== false,
       soundKind: SOUNDS.includes(c.soundKind) ? c.soundKind : 'bell', volume: clamp(c.volume, [10, 100], 60),
+      breath: clamp(c.breath, BREATH_LIMITS, 4),
     };
   }
 
@@ -85,6 +87,25 @@
 
   const fmt = (ms) => { const t = Math.ceil(Math.max(0, ms) / 1000); return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
 
-  const api = { PRESETS, SOUNDS, config, durationMs, initial, sanitize, remaining, progress, start, pause, resume, skip, reset, tick, fmt };
+  // Box breathing, offered during a break: four equal sides (in, hold, out, hold) of `secs` seconds each, counted from
+  // `startedAt`. Returns the side, how far along it the breath is, the whole seconds left on it (4, 3, 2, 1) and the round.
+  // `x`/`y` is the dot on the square (0..1, y down): it climbs the right side on the breath in, crosses the top on the hold,
+  // goes down the left side on the breath out and crosses the bottom back. `size` is the inner square: it grows with the
+  // breath in, stays full on the hold, shrinks with the breath out and stays small on the last hold.
+  const BREATH_PHASES = ['in', 'hold', 'out', 'rest'];
+  function breathAt(startedAt, now, secs) {
+    const side = clamp(secs, BREATH_LIMITS, 4) * 1000;
+    const t = Math.max(0, Number(now) - Number(startedAt) || 0);
+    const cycle = Math.floor(t / (side * 4)), inCycle = t - cycle * side * 4;
+    const index = Math.min(3, Math.floor(inCycle / side)), into = inCycle - index * side;
+    const p = into / side;
+    const x = index === 0 ? 1 : index === 1 ? 1 - p : index === 2 ? 0 : p;
+    const y = index === 0 ? 1 - p : index === 1 ? 0 : index === 2 ? p : 1;
+    const ease = (v) => (1 - Math.cos(Math.PI * v)) / 2;
+    const size = index === 0 ? ease(p) : index === 1 ? 1 : index === 2 ? 1 - ease(p) : 0;
+    return { phase: BREATH_PHASES[index], index, progress: p, secondsLeft: Math.ceil((side - into) / 1000), cycle: cycle + 1, x, y, size, sideMs: side };
+  }
+
+  const api = { PRESETS, SOUNDS, BREATH_LIMITS, config, breathAt, durationMs, initial, sanitize, remaining, progress, start, pause, resume, skip, reset, tick, fmt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Pomodoro = api;
 })(typeof window !== 'undefined' ? window : globalThis);

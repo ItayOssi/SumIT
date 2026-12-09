@@ -1062,35 +1062,56 @@ html[data-theme=dark] .card { border-color: #274a82; }
 #cardsRate button { flex:1; }
 @media(max-width:760px) { .planner-energy { grid-template-columns:1fr; } .today-row { flex-wrap:wrap; } }
 
-/* Pomodoro timer in the sidebar (pomodoro-ui.js). Same tokens and motion as the rest of the app. */
+/* Text on the filled phase colour: white on the light theme, deep navy on the brighter colours of the dark one. */
+:root { --pomo-ink: #fff; } html[data-theme=dark] { --pomo-ink: #0a1830; }
+/* Pomodoro timer in the sidebar (pomodoro-ui.js). A card tinted by its phase: blue for focus, green for a break, grey while paused. */
 .pomo { margin: 4px 0 6px; }
 .pomo .pomo-idle .pomo-preset { margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; opacity: .8; }
-.pomo-run { --pomo-c: var(--accent); display: grid; grid-template-columns: auto 1fr; grid-template-areas: "ring info" "btns btns"; gap: 8px 10px; align-items: center; padding: 10px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 14px; animation: rise .35s var(--ease) both; }
+.pomo-run { --pomo-hue: var(--accent); --pomo-c: var(--pomo-hue); position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-areas: "ring info" "breathe breathe" "btns btns"; gap: 8px 10px; align-items: center; padding: 10px 10px 6px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--pomo-c) 13%, var(--surface)), var(--surface) 72%); border: 1px solid color-mix(in srgb, var(--pomo-c) 28%, var(--border));
+  border-radius: 16px; box-shadow: var(--shadow-sm); animation: rise .35s var(--ease) both; transition: border-color .4s var(--ease), background .4s var(--ease); }
 .pomo-run[hidden] { display: none; }
-.pomo[data-phase="short"] .pomo-run, .pomo[data-phase="long"] .pomo-run { --pomo-c: var(--ok); }
+.pomo[data-phase="short"] .pomo-run, .pomo[data-phase="long"] .pomo-run { --pomo-hue: var(--ok); }
 .pomo[data-running="0"] .pomo-run { --pomo-c: var(--muted); }
-.pomo-ring { grid-area: ring; position: relative; width: 58px; height: 58px; cursor: pointer; border-radius: 50%; display: grid; place-items: center; --p: 0; }
+.pomo-ring { grid-area: ring; position: relative; width: 60px; height: 60px; cursor: pointer; border-radius: 50%; display: grid; place-items: center; --p: 0;
+  background: radial-gradient(circle, color-mix(in srgb, var(--pomo-c) 10%, var(--surface)) 0 62%, transparent 63%); transition: transform .2s var(--ease); }
+.pomo-ring:hover { transform: scale(1.04); }
 .pomo-ring:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pomo-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
-.pomo-ring circle { fill: none; stroke-width: 3.4; }
-.pomo-ring .trk { stroke: var(--surface-3); }
-.pomo-ring .bar { stroke: var(--pomo-c); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p)); transition: stroke-dashoffset 1s linear, stroke .4s var(--ease); }
+.pomo-ring svg, .pomo-big-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.pomo-ring circle { fill: none; stroke-width: 3.6; }
+.pomo-ring .trk, .pomo-big-ring .trk { stroke: color-mix(in srgb, var(--pomo-c) 16%, var(--surface-3)); }
+.pomo-ring .bar, .pomo-big-ring .bar { stroke: var(--pomo-c); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p)); transition: stroke-dashoffset 1s linear, stroke .4s var(--ease); }
+/* The dot at the head of the bar, turned with the progress. */
+.pomo-ring .head, .pomo-big-ring .head { transform-box: view-box; transform-origin: 22px 22px; transform: rotate(calc(var(--p) * 3.6deg)); transition: transform 1s linear; }
+.pomo-ring .head circle, .pomo-big-ring .head circle { fill: var(--surface); stroke: var(--pomo-c); stroke-width: 1.6; transition: stroke .4s var(--ease); }
 .pomo-ring::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--pomo-c); opacity: 0; pointer-events: none; }
 .pomo[data-running="1"] .pomo-ring { animation: pomoBreathe 3.2s ease-in-out infinite; }
 .pomo.ended .pomo-ring::after { animation: ping 1s ease-out 2; }
-.pomo-time { font-size: 13.5px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--text); }
+.pomo-time { position: relative; font-size: 13.5px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--text); }
 .pomo[data-last="1"] .pomo-time { animation: pulse 1s ease-in-out infinite; }
-.pomo-info { grid-area: info; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pomo-phase { font-size: 13px; transition: color .4s var(--ease); }
-.pomo[data-running="1"] .pomo-phase { color: var(--pomo-c); }
-.pomo-label { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pomo-btns { grid-area: btns; display: flex; gap: 2px; justify-content: space-between; }
-.pomo-btns button { width: 32px; height: 30px; border: none; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; transition: background .2s, color .2s, transform .15s var(--ease); }
+.pomo-info { grid-area: info; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.pomo-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 9px 2px 10px; border-radius: 99px; color: var(--pomo-c);
+  background: color-mix(in srgb, var(--pomo-c) 14%, transparent); transition: color .4s var(--ease), background .4s var(--ease); }
+.pomo-pill i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pomo[data-running="1"] .pomo-pill i, .pomo-big-body[data-running="1"] .pomo-pill i { animation: pulse 1.6s ease-in-out infinite; }
+.pomo-phase { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pomo-label { color: var(--muted); font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The way into box breathing, only during a break. */
+.pomo-breathe { grid-area: breathe; display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 11px; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--pomo-hue); background: color-mix(in srgb, var(--pomo-hue) 10%, var(--surface)); border: 1px dashed color-mix(in srgb, var(--pomo-hue) 45%, transparent); transition: background .2s, transform .15s var(--ease); }
+.pomo-breathe[hidden] { display: none; }
+.pomo-breathe:hover { background: color-mix(in srgb, var(--pomo-hue) 18%, var(--surface)); }
+.pomo-breathe:active { transform: scale(.97); }
+.pomo-breathe svg { width: 16px; height: 16px; flex: none; }
+.pomo-breathe small { margin-inline-start: auto; color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; direction: ltr; }
+.pomo-btns { grid-area: btns; display: flex; gap: 2px; justify-content: space-between; align-items: center; padding-top: 4px; border-top: 1px solid color-mix(in srgb, var(--pomo-c) 14%, var(--border)); }
+.pomo-btns button { width: 32px; height: 30px; padding: 0; border: none; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; transition: background .2s, color .2s, transform .15s var(--ease); }
 .pomo-btns button:hover { background: var(--surface-2); color: var(--text); }
 .pomo-btns button:active { transform: scale(.9); }
 .pomo-btns svg { width: 17px; height: 17px; }
-.pomo-btns .pomo-toggle { color: var(--accent); }
+.pomo-btns .pomo-toggle { width: 34px; height: 34px; border-radius: 50%; color: var(--pomo-ink); background: var(--pomo-hue); box-shadow: 0 3px 10px color-mix(in srgb, var(--pomo-hue) 35%, transparent); }
+.pomo-btns .pomo-toggle:hover { color: var(--pomo-ink); background: color-mix(in srgb, var(--pomo-hue) 85%, #000); }
+.pomo-btns .pomo-toggle svg { width: 15px; height: 15px; fill: currentColor; }
 .pomo-btns .pomo-toggle.swap svg { animation: pomoSwap .28s var(--ease); }
 @keyframes pomoBreathe { 0%, 100% { filter: drop-shadow(0 0 0 transparent); } 50% { filter: drop-shadow(0 0 7px color-mix(in srgb, var(--pomo-c) 45%, transparent)); } }
 @keyframes pomoSwap { from { transform: scale(.55) rotate(-25deg); opacity: 0; } }
@@ -1098,16 +1119,17 @@ html[data-theme=dark] .card { border-color: #274a82; }
 .pomo-checks { margin: 14px 0; }
 .pomo-custom { gap: 10px; margin: 12px 0; }
 .pomo-custom label { flex: 1 1 110px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
-/* A narrow sidebar (70px) and a collapsed one (48px): the ring alone, the buttons and the text out of the way. */
+/* A narrow sidebar (70px) and a collapsed one (48px): the ring alone, the buttons and the text out of the way (the ring opens the
+   big clock, which has every button and the breathing). */
 @media (max-width: 860px) {
   .pomo-run { grid-template-columns: 1fr; grid-template-areas: "ring"; justify-items: center; padding: 8px 4px; }
-  .pomo-info, .pomo-btns { display: none; }
+  .pomo-info, .pomo-btns, .pomo-breathe { display: none !important; }
   .pomo-ring { width: 50px; height: 50px; } .pomo-time { font-size: 12px; }
   .pomo .pomo-idle { justify-content: center; padding: 0; }
 }
 .app.nav-collapsed nav.side > #pomo { display: block !important; width: 100%; }
-.app.nav-collapsed .pomo-run { grid-template-columns: 1fr; grid-template-areas: "ring"; justify-items: center; padding: 6px 0; border: none; background: none; }
-.app.nav-collapsed .pomo-info, .app.nav-collapsed .pomo-btns, .app.nav-collapsed .pomo-idle .nav-text { display: none; }
+.app.nav-collapsed .pomo-run { grid-template-columns: 1fr; grid-template-areas: "ring"; justify-items: center; padding: 6px 0; border: none; background: none; box-shadow: none; }
+.app.nav-collapsed .pomo-info, .app.nav-collapsed .pomo-btns, .app.nav-collapsed .pomo-breathe, .app.nav-collapsed .pomo-idle .nav-text { display: none !important; }
 .app.nav-collapsed .pomo-ring { width: 40px; height: 40px; } .app.nav-collapsed .pomo-time { font-size: 10.5px; }
 .app.nav-collapsed .pomo .pomo-idle { justify-content: center; padding: 0; }
 
@@ -1155,34 +1177,76 @@ html[data-theme=dark] .card { border-color: #274a82; }
 .coach-actions button:disabled { opacity: .5; }
 .summary-options textarea { width: 100%; margin-top: 6px; }
 
-/* The enlarged pomodoro clock (pomodoro-ui.js, opened by a click on the ring in the sidebar). */
-.pomo-big { width: min(640px, 94vw); border: 1px solid var(--border); border-radius: 28px; padding: 0; color: var(--text); background: var(--surface); box-shadow: var(--shadow-lg); }
-.pomo-big::backdrop { background: rgba(0, 0, 0, .6); }
-.pomo-big-body { --pomo-c: var(--accent); display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 24px 28px; }
-.pomo-big-body[data-phase="short"], .pomo-big-body[data-phase="long"] { --pomo-c: var(--ok); }
+/* The enlarged pomodoro clock (pomodoro-ui.js, opened by a click on the ring in the sidebar), and the box breathing of a break. */
+.pomo-big { width: min(620px, 94vw); max-height: 96vh; border: 1px solid var(--border); border-radius: 28px; padding: 0; color: var(--text); background: var(--surface); box-shadow: var(--shadow-lg); overflow: auto; }
+.pomo-big::backdrop { background: rgba(6, 14, 32, .62); backdrop-filter: blur(3px); }
+.pomo-big-body { --pomo-hue: var(--accent); --pomo-c: var(--pomo-hue); display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 24px 26px;
+  background: radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--pomo-c) 12%, transparent), transparent 70%); transition: background .4s var(--ease); }
+.pomo-big-body[data-phase="short"], .pomo-big-body[data-phase="long"] { --pomo-hue: var(--ok); }
 .pomo-big-body[data-running="0"] { --pomo-c: var(--muted); }
-.pomo-big-phase { font-size: 26px; color: var(--pomo-c); }
-.pomo-big-label { color: var(--muted); font-size: 16px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.2em; }
-.pomo-big-ring { position: relative; width: min(420px, 72vw, 56vh); aspect-ratio: 1; display: grid; place-items: center; margin: 8px 0 14px; --p: 0; }
-.pomo-big-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
-.pomo-big-ring circle { fill: none; stroke-width: 2.2; }
-.pomo-big-ring .trk { stroke: var(--surface-3); }
-.pomo-big-ring .bar { stroke: var(--pomo-c); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p)); transition: stroke-dashoffset 1s linear, stroke .4s var(--ease); }
-.pomo-big-time { font-size: clamp(64px, 17vw, 124px); font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.pomo-big-body[data-breath="run"], .pomo-big-body[data-breath="ready"] { --pomo-c: var(--pomo-hue); }
+.pomo-big-top { display: flex; align-items: center; justify-content: center; width: 100%; position: relative; min-height: 38px; }
+.pomo-big-x { position: absolute; inset-inline-end: -8px; top: 0; width: 38px; height: 38px; border: none; border-radius: 50%; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.pomo-big-x:hover { background: var(--surface-2); color: var(--text); }
+.pomo-big-x svg { width: 18px; height: 18px; }
+.pomo-pill.big { padding: 6px 16px 6px 14px; gap: 9px; }
+.pomo-pill.big i { width: 9px; height: 9px; }
+.pomo-big-phase { font-size: 19px; }
+.pomo-big-label { color: var(--muted); font-size: 15px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.2em; }
+.pomo-big-clock { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; }
+.pomo-big-clock[hidden], .pomo-breath[hidden] { display: none; }
+.pomo-big-ring { position: relative; width: min(400px, 70vw, 52vh); aspect-ratio: 1; display: grid; place-items: center; margin: 6px 0 8px; --p: 0; }
+.pomo-big-ring circle { fill: none; stroke-width: 1.9; }
+.pomo-big-ring .head circle { stroke-width: .9; }
+.pomo-big-ring .tk { stroke: var(--border); stroke-width: .35; stroke-linecap: round; }
+.pomo-big-ring .tk.big { stroke: var(--muted); stroke-width: .5; opacity: .7; }
+.pomo-big-center { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.pomo-big-time { font-size: clamp(60px, 15vw, 112px); line-height: 1; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .pomo-big-body[data-last="1"] .pomo-big-time { animation: pulse 1s ease-in-out infinite; }
-.pomo-dots { display: flex; gap: 8px; margin-top: 2px; }
-.pomo-dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--surface-3); transition: background .3s var(--ease), transform .3s var(--ease); }
+.pomo-dots { display: flex; gap: 8px; }
+.pomo-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--surface-3); transition: background .3s var(--ease), transform .3s var(--ease); }
 .pomo-dots i.done { background: var(--pomo-c); opacity: .55; }
-.pomo-dots i.now { background: var(--pomo-c); transform: scale(1.3); }
+.pomo-dots i.now { background: var(--pomo-c); transform: scale(1.35); }
 .pomo-big-next { color: var(--muted); font-size: 15px; }
-.pomo-ring .bar, .pomo-big-ring .bar { opacity: 1; }
+.pomo-big-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 6px; }
+.pomo-big-btns button { font-size: 16px; padding: 11px 20px; border-radius: 14px; display: inline-flex; align-items: center; gap: 8px; }
+.pomo-big-btns button[hidden] { display: none; }
+.pomo-big-btns svg { width: 18px; height: 18px; }
+.pomo-big-toggle, .pomo-breath-go, .pomo-breath-stop { min-width: 140px; justify-content: center; }
+.pomo-big-body .pomo-big-btns .primary { background: var(--pomo-hue); border-color: var(--pomo-hue); color: var(--pomo-ink); }
+.pomo-big-body .pomo-big-breathe { color: var(--pomo-hue); }
 .pomo-sound { gap: 12px; margin: 12px 0; align-items: end; }
 .pomo-sound > .row { flex: 1 1 100%; gap: 8px; }
 .pomo-sound label { flex: 1 1 130px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .pomo-sound input[type=range] { width: 100%; accent-color: var(--accent); }
-.pomo-big-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-.pomo-big-btns button { font-size: 17px; padding: 12px 22px; border-radius: 14px; }
-.pomo-big-toggle { min-width: 150px; }
+/* Box breathing: a square traced by a dot, a lit side for the phase, an inner square that grows with the breath in and shrinks with
+   the breath out, and the count in the middle. The page sets --x/--y (the dot, in the 100x100 box) and --s (the inner square). */
+.pomo-breath { --x: 88; --y: 88; --s: .45; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; padding-top: 4px; }
+.pomo-breath-box { position: relative; width: min(330px, 66vw, 46vh); aspect-ratio: 1; display: grid; place-items: center; margin: 4px 0 10px; }
+.pomo-breath-box svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pomo-breath .frame { fill: color-mix(in srgb, var(--pomo-hue) 5%, transparent); stroke: none; }
+.pomo-breath .side { fill: none; stroke: color-mix(in srgb, var(--pomo-hue) 18%, var(--surface-3)); stroke-width: 2.6; stroke-linecap: round; transition: stroke .5s var(--ease), stroke-width .5s var(--ease); }
+.pomo-breath .side.done { stroke: color-mix(in srgb, var(--pomo-hue) 45%, var(--surface-3)); }
+.pomo-breath .side.now { stroke: var(--pomo-hue); stroke-width: 3.4; }
+.pomo-breath .inner { fill: color-mix(in srgb, var(--pomo-hue) 22%, transparent); stroke: color-mix(in srgb, var(--pomo-hue) 55%, transparent); stroke-width: .8;
+  transform-box: fill-box; transform-origin: center; transform: scale(var(--s)); }
+.pomo-breath .dot { fill: var(--pomo-hue); stroke: var(--surface); stroke-width: 1.6; transform: translate(calc(var(--x) * 1px), calc(var(--y) * 1px));
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--pomo-hue) 70%, transparent)); }
+.pomo-breath[data-phase="ready"] .inner { transition: transform .6s var(--ease); }
+.pomo-breath-count { position: relative; font-size: clamp(44px, 10vw, 72px); line-height: 1; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--text); }
+.pomo-breath-phase { font-size: 28px; color: var(--pomo-hue); min-height: 1.2em; }
+.pomo-breath-hint { color: var(--text); opacity: .8; font-size: 15.5px; text-align: center; max-width: 34ch; min-height: 2.4em; }
+.pomo-breath-meta { color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.pomo-big-body[data-breath="run"] .pomo-breath-go, .pomo-big-body[data-breath="ready"] .pomo-breath-stop { display: none; }
+.pomo-breath-cfg { display: flex; flex-direction: column; gap: 4px; font-size: 13px; margin: 12px 0; }
+@media (max-width: 520px) { .pomo-big-body { padding: 14px 14px 20px; } .pomo-big-btns button { padding: 10px 14px; font-size: 15px; } .pomo-breath-phase { font-size: 24px; } }
+/* Reduced motion: no moving dot, no growing square, no glow; the lit side, the words and the count still lead the breath. */
+@media (prefers-reduced-motion: reduce) {
+  .pomo-breath .dot { display: none; }
+  .pomo-breath .inner { transition: none; }
+  .pomo-ring .head, .pomo-big-ring .head, .pomo-ring .bar, .pomo-big-ring .bar { transition: none; }
+  .pomo[data-running="1"] .pomo-ring, .pomo-pill i { animation: none !important; }
+}
 
 /* "What to do in this block?" (block-plan-ui.js): the blocks of the calendar under "what to do today". */
 #todayBlocks { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--border); }
@@ -1789,6 +1853,23 @@ nav.side .nav-user .nav-text { display: none; }
 nav.side .theme-toggle { flex-direction: column; justify-content: center; gap: 4px; width: 74px; height: auto; min-height: 50px; padding: 6px 4px; border-radius: 14px; position: relative; }
 nav.side .theme-toggle .nav-text { display: block; font-size: 10px; line-height: 1.2; text-align: center; white-space: normal; }
 nav.side .ticket .ticket-text, nav.side .pomo .pomo-preset { display: none; }
+/* The running timer in the 92px sidebar: one column. The ring, the phase, the way into box breathing in a break, play/pause across
+   the card and the three small buttons under it. The label of the task stays in the title of the ring and in the big clock. */
+nav.side .pomo { width: 74px; }
+nav.side .pomo-run { grid-template-columns: minmax(0, 1fr); grid-template-areas: "ring" "info" "breathe" "btns"; justify-items: center; gap: 6px; padding: 9px 4px 5px; border-radius: 18px; }
+nav.side .pomo-run > * { max-width: 100%; min-width: 0; }
+nav.side .pomo-info { align-items: center; width: 100%; }
+nav.side .pomo-pill { padding: 2px 6px; border-radius: 8px; text-align: center; }
+nav.side .pomo-pill i { display: none; }
+nav.side .pomo-phase { font-size: 10.5px; line-height: 1.2; white-space: normal; }
+nav.side .pomo-label { display: none; }
+nav.side .pomo-breathe { flex-direction: column; gap: 2px; padding: 5px 2px; font-size: 10.5px; line-height: 1.15; text-align: center; border-radius: 10px; }
+nav.side .pomo-breathe small { display: none; }
+nav.side .pomo-breathe svg { width: 17px; height: 17px; }
+nav.side .pomo-btns { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding-top: 5px; justify-items: center; }
+nav.side .pomo-btns .pomo-toggle { grid-column: 1 / -1; width: 100%; height: 30px; border-radius: 10px; margin-bottom: 2px; }
+nav.side .pomo-btns button:not(.pomo-toggle) { width: 22px; height: 24px; border-radius: 7px; }
+nav.side .pomo-btns button:not(.pomo-toggle) svg { width: 14px; height: 14px; }
 nav.side .ticket .ticket-count { position: absolute; top: 2px; inset-inline-start: 10px; }
 nav.side .ticket-btn::after { content: "מטלות"; font-size: 10px; }
 nav.side .status-pill { width: 74px; height: 30px; padding: 0; justify-content: center; gap: 6px; }

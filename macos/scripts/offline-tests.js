@@ -1111,6 +1111,24 @@ async function runPomodoroTests(app, check) {
       && P.sanitize({ phase: 'short', running: false, remainingMs: 9e9 }, cfg).remainingMs === 5 * MIN;
   })());
 
+  // Box breathing during a break: four equal sides of 4 seconds, with the count, the dot on the square and the inner square.
+  const B0 = T0, SEC = 1000;
+  check('box breathing is 4 seconds a side by default, kept between 3 and 8', cfg.breath === 4 && P.config({ breath: 1 }).breath === 3 && P.config({ breath: 30 }).breath === 8 && P.config({ breath: 'x' }).breath === 4 && P.config({ breath: 6 }).breath === 6);
+  check('the four sides follow each other: in, hold, out, hold, then the next round',
+    ['in', 'hold', 'out', 'rest', 'in'].every((ph, i) => P.breathAt(B0, B0 + i * 4 * SEC, 4).phase === ph)
+      && P.breathAt(B0, B0 + 15999, 4).phase === 'rest' && P.breathAt(B0, B0 + 16 * SEC, 4).cycle === 2 && P.breathAt(B0, B0, 4).cycle === 1);
+  check('the count goes 4, 3, 2, 1 on each side', [0, 1, 2, 3].map(k => P.breathAt(B0, B0 + k * SEC + 1, 4).secondsLeft).join() === '4,3,2,1' && P.breathAt(B0, B0, 4).secondsLeft === 4 && P.breathAt(B0, B0 + 4 * SEC, 4).secondsLeft === 4);
+  check('the dot climbs the right side, crosses the top, goes down the left and back along the bottom', (() => {
+    const at = (ms) => P.breathAt(B0, B0 + ms, 4);
+    const a = at(0), b = at(2 * SEC), c = at(6 * SEC), d = at(10 * SEC), e = at(14 * SEC);
+    return a.x === 1 && a.y === 1 && b.x === 1 && b.y === .5 && c.x === .5 && c.y === 0 && d.x === 0 && d.y === .5 && e.x === .5 && e.y === 1;
+  })());
+  check('the inner square grows on the breath in, stays full, shrinks on the breath out and stays small',
+    P.breathAt(B0, B0, 4).size === 0 && Math.abs(P.breathAt(B0, B0 + 2 * SEC, 4).size - .5) < 1e-9 && P.breathAt(B0, B0 + 6 * SEC, 4).size === 1
+      && Math.abs(P.breathAt(B0, B0 + 10 * SEC, 4).size - .5) < 1e-9 && P.breathAt(B0, B0 + 14 * SEC, 4).size === 0);
+  check('a longer side stretches every phase, and a clock that went back counts from the start',
+    P.breathAt(B0, B0 + 6 * SEC, 6).phase === 'hold' && P.breathAt(B0, B0 + 6 * SEC, 6).secondsLeft === 6 && P.breathAt(B0, B0 - 5000, 4).phase === 'in' && P.breathAt(B0, B0 - 5000, 4).secondsLeft === 4);
+
   // The alert of the system, from the host: on time, one at a time, cancelled, and only for a sensible time.
   const shown = [];
   app.PomodoroNotify = (title, body) => shown.push(title + '|' + body);
