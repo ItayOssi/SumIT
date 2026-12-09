@@ -2478,6 +2478,20 @@ async function runDriveTests(app, root, check) {
     check('a lecture deleted on one computer stays deleted when the other did not change it', del.lectures.map(x => x.num).join() === '1,3');
     const first = D.MergeJson(undefined, { lectures: [L(1)], x: 1 }, { lectures: [L(2)], x: 2 });
     check('with no earlier version (the first sync) nothing is lost, and this computer wins where both set a value', first.lectures.map(x => x.num).join() === '1,2' && first.x === 1);
+    // The study track: the log of both, topics by id, the counters of each day added, the newer week whole.
+    const log = (d, c) => ({ date: d, course: c, minutes: 45, note: '', block: '' });
+    const pBase = { log: [log('2026-12-01', 'א')], verified: { cards: { '2026-12-01': 4 } }, progress: { 'א': { topics: [{ id: 't1', light: 'red', history: [] }] } }, plan: { weekStart: '2026-11-29', blocks: [{ id: 'b1' }] } };
+    const pMine = { log: [log('2026-12-01', 'א'), log('2026-12-02', 'א')], verified: { cards: { '2026-12-01': 6 } }, progress: { 'א': { topics: [{ id: 't1', light: 'yellow', history: ['y'] }] } }, plan: { weekStart: '2026-12-06', blocks: [{ id: 'b9' }] } };
+    const pTheirs = { log: [log('2026-12-01', 'א'), log('2026-12-03', 'ב')], verified: { cards: { '2026-12-01': 7, '2026-12-03': 2 } }, progress: { 'א': { topics: [{ id: 't1', light: 'red', history: [] }, { id: 't2', light: 'green', history: [] }] } }, plan: { weekStart: '2026-11-29', blocks: [{ id: 'b1' }, { id: 'b2' }] } };
+    const pm = D.MergeJson(pBase, pMine, pTheirs);
+    check('the study track: the study of both computers is in the log, and the cards rated on each are added up', pm.log.length === 3 && pm.verified.cards['2026-12-01'] === 9 && pm.verified.cards['2026-12-03'] === 2);
+    check('the study track: a topic changed here keeps its change, a topic added there arrives, and the newer week is taken whole', pm.progress['א'].topics.length === 2 && pm.progress['א'].topics[0].light === 'yellow' && pm.plan.weekStart === '2026-12-06' && pm.plan.blocks.length === 1);
+    // The reviews of the cards and the quiz: each card's state from where it was rated, the scores of both, never two quizzes mixed.
+    const rv = D.MergeJson({ k1: { due: '2026-12-01' } }, { k1: { due: '2026-12-05' } }, { k1: { due: '2026-12-01' }, k2: { due: '2026-12-04' } });
+    const qz = D.MergeJson({ summaryMtime: 5, questions: [{ q: 1 }], attempts: [] }, { summaryMtime: 5, questions: [{ q: 1 }], attempts: [{ date: 'a', right: 3, total: 5 }] }, { summaryMtime: 5, questions: [{ q: 2 }], attempts: [{ date: 'b', right: 5, total: 5 }] });
+    check('the reviews of the cards from both computers are kept, and a quiz keeps the scores of both but one set of questions', rv.k1.due === '2026-12-05' && rv.k2.due === '2026-12-04' && qz.attempts.length === 2 && qz.questions.length === 1);
+    const st = D.MergeJson({ updated: '1', settings: { tasks: [{ id: 'a', done: false }] } }, { updated: '2', settings: { tasks: [{ id: 'a', done: true }, { id: 'b' }] } }, { updated: '3', settings: { tasks: [{ id: 'a', done: false }, { id: 'c' }] } });
+    check('the tasks: added on each computer, and one ticked off on one computer stays ticked', st.settings.tasks.map(t => t.id).join() === 'a,b,c' && st.settings.tasks[0].done === true);
   }
 
   // Two computers, one Google account, through the fake Google.
@@ -2586,6 +2600,20 @@ async function runDriveTests(app, root, check) {
     trashed.length = 0;
     await app.DriveSync();
     check('a record set aside by an older sync is merged back and the copy goes to the Trash', recOf(A).lectures.map(x => x.num).join() === '1,2,3,7' && trashed.some(f => f.includes('(מ-Drive 14.11 23-55)')));
+    // The study track on two computers: what was studied on each reaches both, and an old copy set aside comes back in.
+    const prof = 'פרופיל/profile.json', profOf = (dir) => JSON.parse(readText(path.join(dir, ...prof.split('/'))));
+    const pf = (...days) => JSON.stringify({ version: 1, log: days.map(d => ({ date: d, course: 'א', minutes: 45 })) });
+    put(A, prof, pf('2026-12-01')); await app.DriveSync();
+    useB(); await app.DriveSync();
+    put(B, prof, pf('2026-12-01', '2026-12-02')); put(A, prof, pf('2026-12-01', '2026-12-03'));
+    await app.DriveSync();
+    useA(); const cp2 = await app.DriveSync();
+    useB(); await app.DriveSync();
+    check('the study of two computers between syncs reaches both, merged into one study track', cp2.merged === 1 && profOf(A).log.length === 3 && profOf(B).log.length === 3);
+    useA(); put(A, 'פרופיל/profile (מ-Drive 27.11 08-50).json', pf('2026-11-20'));
+    await app.DriveSync();
+    check('a study track set aside by an older sync is merged back', profOf(A).log.some(x => x.date === '2026-11-20') && profOf(A).log.length === 4);
+    fs.utimesSync(path.join(A, ...prof.split('/')), old, old); await app.DriveSync();
     // A lecture folder with files that the record does not name shows as a lecture again.
     put(A, 'קורסים/מבני נתונים/הרצאות/הרצאה 9/סיכום הרצאה/סיכום הרצאה.pdf', 'pdf');
     check('a lecture folder that came without its line in the record is shown as a lecture again', app.ManualLectures('מבני נתונים').some(x => x.num === 9) && recOf(A).lectures.some(x => x.num === 9));

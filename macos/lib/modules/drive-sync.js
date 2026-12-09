@@ -68,49 +68,74 @@ function SyncPlan(local, remote, base) {
   return plan;
 }
 
-// A course's own record (.hit-student.json: its lectures, notes and summary details) is rewritten by the app on every
-// computer, by a Moodle refresh too. When both sides changed it, keeping one and setting the other aside lost the
-// lectures that the other computer added, so the two are merged instead, against the version of the last sync.
-const MergeRel = /(^|\/)\.hit-student\.json$/;
-const MergeCopyRel = /(^|\/)\.hit-student \(מ-Drive [^)\/]*\)\.json$/;
+// The app's own records of the student's progress are rewritten on every computer: a course's record (.hit-student.json:
+// its lectures, notes and summary details, rewritten by a Moodle refresh too), the study track (פרופיל/profile.json:
+// the log, the sparks, the topics, the week), the reviews of the cards (חזרות.json), the quiz and its scores (בוחן.json),
+// the cards, the topics of a course, the timetable and the settings that travel. When both sides changed one, keeping
+// one and setting the other aside lost what the other computer did, so the two are merged, against the version of the
+// last sync (kept in drive-sync.json).
+const MergeNames = new Set(['.hit-student.json', '.hit-student-course.json', '.sumit-topics.json', 'חזרות.json', 'בוחן.json',
+  'כרטיסי זיכרון.json', 'timetable.json', 'academic-calendar.json', 'settings-sync.json', 'moodle-cache.json']);
+const Mergeable = (rel) => MergeNames.has(path.posix.basename(rel)) || rel === 'פרופיל/profile.json';
+// "<name> (מ-Drive 14.11 23-27).json": the other side's version that an older sync set aside.
+const CopyOf = (rel) => { const m = /^(.*) \(מ-Drive [^)\/]*\)\.json$/.exec(rel); return m && Mergeable(m[1] + '.json') ? m[1] + '.json' : ''; };
 const plainObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const byNum = (arr) => Array.isArray(arr) && arr.length > 0 && arr.every(x => plainObj(x) && Number.isInteger(x.num));
+// Rows of a list are the same row on both sides when they share this field (a lecture's num, a topic's or a block's id, a course's name).
+const RowKeys = ['num', 'id', 'code', 'key', 'name'];
+const rowKey = (...lists) => RowKeys.find(k => {
+  const rows = [].concat(...lists.filter(Array.isArray));
+  if (!rows.length || !rows.every(x => plainObj(x) && (typeof x[k] === 'string' || Number.isInteger(x[k])))) return false;
+  return lists.filter(Array.isArray).every(l => new Set(l.map(x => x[k])).size === l.length);
+}) || '';
+// A list that is one piece (the questions of a quiz, the cards of a summary): never mixed from two versions.
+const Whole = new Set(['questions', 'cards']);
+// A record of one week or of one version of a summary: the newer one is taken whole.
+const Edition = ['weekStart', 'summaryMtime'];
+// Counters of what was done (cards rated and quizzes finished, per day): what each computer added is added.
+const Counter = (at) => at.includes('verified');
 
 // Three-way merge of JSON values. base undefined: not known (the first sync), so nothing counts as deleted.
 // Where both changed the same value, this computer's wins.
-function MergeJson(base, mine, theirs) {
+function MergeJson(base, mine, theirs, at = []) {
   if (same(mine, theirs)) return mine;
   if (base !== undefined && same(mine, base)) return theirs;
   if (base !== undefined && same(theirs, base)) return mine;
   if (mine === undefined) return theirs;
   if (theirs === undefined) return mine;
+  if (typeof mine === 'number' && typeof theirs === 'number' && Counter(at)) {
+    return typeof base === 'number' ? Math.max(0, mine + theirs - base) : Math.max(mine, theirs);
+  }
   if (plainObj(mine) && plainObj(theirs)) {
+    const ed = Edition.find(k => k in mine && k in theirs && !same(mine[k], theirs[k]));
+    if (ed) return String(theirs[ed]) > String(mine[ed]) ? theirs : mine;
     const out = {};
     for (const k of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
-      const v = MergeJson(plainObj(base) ? base[k] : undefined, mine[k], theirs[k]);
+      const v = MergeJson(plainObj(base) ? base[k] : undefined, mine[k], theirs[k], at.concat(k));
       if (v !== undefined) out[k] = v;
     }
     return out;
   }
   if (Array.isArray(mine) && Array.isArray(theirs)) {
-    // Rows with a number (the lectures): merged row by row.
-    if ((byNum(mine) || !mine.length) && (byNum(theirs) || !theirs.length)) {
-      const index = (arr) => new Map((Array.isArray(arr) ? arr : []).filter(x => plainObj(x) && Number.isInteger(x.num)).map(x => [x.num, x]));
-      const B = index(base), M = index(mine), T = index(theirs), out = [];
+    if (Whole.has(at[at.length - 1])) return mine;
+    const old = Array.isArray(base) ? base : [];
+    // Rows with a key: merged row by row, in this computer's order, the other's new rows after them (lectures by number).
+    const k = rowKey(mine, theirs);
+    if (k && (!old.length || rowKey(old, mine, theirs) === k)) {
+      const index = (arr) => new Map(arr.map(x => [x[k], x]));
+      const B = index(old), M = index(mine), T = index(theirs), out = [];
       for (const n of new Set([...M.keys(), ...T.keys()])) {
-        const v = MergeJson(base === undefined ? undefined : B.get(n), M.get(n), T.get(n));
+        const v = MergeJson(base === undefined ? undefined : B.get(n), M.get(n), T.get(n), at.concat(String(n)));
         if (v !== undefined) out.push(v);
       }
-      return out.sort((x, y) => x.num - y.num);
+      return k === 'num' ? out.sort((x, y) => x.num - y.num) : out;
     }
-    // Lists of plain values (the Moodle items already seen): both sides' additions, without what either removed.
-    if (mine.concat(theirs).every(x => x === null || typeof x !== 'object')) {
-      const gone = new Set((Array.isArray(base) ? base : []).filter(x => !mine.includes(x) || !theirs.includes(x)));
-      const out = [];
-      for (const x of mine.concat(theirs)) if (!gone.has(x) && !out.includes(x)) out.push(x);
-      return out;
-    }
+    // Any other list (the Moodle items seen, the log of study, the scores): both sides' additions, without what either removed.
+    const str = (x) => JSON.stringify(x), mineS = new Set(mine.map(str)), theirsS = new Set(theirs.map(str));
+    const gone = new Set(old.map(str).filter(x => !mineS.has(x) || !theirsS.has(x)));
+    const out = [], seen = new Set();
+    for (const x of mine.concat(theirs)) { const s = str(x); if (!gone.has(s) && !seen.has(s)) { seen.add(s); out.push(x); } }
+    return out;
   }
   return mine;
 }
@@ -441,8 +466,8 @@ module.exports = {
           if (!e.isFile() || this.DriveSkip(full, e.name, false)) continue;
           let st; try { st = fs.statSync(full); } catch { continue; }
           if (st.size > MaxFile) continue;
-          if (now - st.mtimeMs < QuietMs && r !== SettingsRel) { out[r] = { busy: true }; continue; }   // (the settings file is written by the sync itself)
-          const k = known[r];
+          const k = known[r], ours = k && k.size === st.size && k.mtime === Math.round(st.mtimeMs);   // as the last sync wrote it
+          if (now - st.mtimeMs < QuietMs && r !== SettingsRel && !ours) { out[r] = { busy: true }; continue; }   // (the settings file is written by the sync itself)
           const sum = k && k.size === st.size && k.mtime === Math.round(st.mtimeMs) && k.md5 ? k.md5 : md5(fs.readFileSync(full));
           out[r] = { md5: sum, size: st.size, mtime: Math.round(st.mtimeMs) };
         }
@@ -467,11 +492,13 @@ module.exports = {
       try { await require('electron').shell.trashItem(full); } catch { fs.rmSync(full, { force: true }); }
     },
 
-    // An older sync kept the other computer's course record next to this one, as ".hit-student (מ-Drive …).json", and the
-    // app never read it, so the lectures in it were not shown. Its content goes into the record, and the copy to the Trash.
+    // An older sync kept the other computer's version of a progress record next to this one, as "<name> (מ-Drive …).json",
+    // and the app never read it, so what was in it (lectures, the study log, reviews) was lost. It goes into the record, and the copy to the Trash.
     async DriveMergeCopy(root, rel) {
-      const copy = path.join(root, ...rel.split('/')), file = path.join(path.dirname(copy), '.hit-student.json');
-      if (!IsInside(copy, root)) return;
+      const target = CopyOf(rel);
+      if (!target) return;
+      const copy = path.join(root, ...rel.split('/')), file = path.join(root, ...target.split('/'));
+      if (!IsInside(copy, root) || !IsInside(file, root)) return;
       let theirs, mine;
       try { theirs = JSON.parse(readText(copy)); } catch { return; }
       try { mine = fileExists(file) ? JSON.parse(readText(file)) : {}; } catch { return; }
@@ -537,7 +564,7 @@ module.exports = {
         if (!remote.files[SettingsRel] || state.files[SettingsRel]) this.DriveSettingsOut(root);
         let local = this.DriveScanLocal(root, state.files);
         // Versions of a course record that an older sync set aside: their lectures go back into the record, and the copy to the Trash.
-        const copies = Object.keys(local).filter(r => MergeCopyRel.test(r) && !local[r].busy);
+        const copies = Object.keys(local).filter(r => CopyOf(r) && !local[r].busy);
         if (copies.length) {
           for (const r of copies) await this.DriveMergeCopy(root, r);
           local = this.DriveScanLocal(root, state.files);
@@ -558,7 +585,7 @@ module.exports = {
           if (p.act === 'same') {
             const L = local[p.rel], R = remote.files[p.rel], had = state.files[p.rel];
             state.files[p.rel] = { id: R.id, md5: L.md5, size: L.size, mtime: L.mtime };
-            if (MergeRel.test(p.rel)) state.files[p.rel].text = had && had.md5 === L.md5 && had.text ? had.text : readText(path.join(root, ...p.rel.split('/')));
+            if (Mergeable(p.rel)) state.files[p.rel].text = had && had.md5 === L.md5 && had.text ? had.text : readText(path.join(root, ...p.rel.split('/')));
             counts.same++;
           }
           else if (p.act === 'forget') delete state.files[p.rel];
@@ -572,19 +599,21 @@ module.exports = {
             if (p.act === 'upload') {
               const r = await this.DriveUpload(p.rel, fs.readFileSync(full), R ? R.id : '', ctx);
               state.files[p.rel] = { id: r.id, md5: r.md5Checksum || L.md5, size: L.size, mtime: L.mtime }; counts.up++;
-              if (MergeRel.test(p.rel)) state.files[p.rel].text = readText(full);
+              if (Mergeable(p.rel)) state.files[p.rel].text = readText(full);
             } else if (p.act === 'download') {
               const buf = await this.DriveDownload(R.id);
               mkdirp(path.dirname(full)); const tmp = full + '.sumit-download'; fs.writeFileSync(tmp, buf); fs.renameSync(tmp, full);
               const st = fs.statSync(full);
               state.files[p.rel] = { id: R.id, md5: md5(buf), size: st.size, mtime: Math.round(st.mtimeMs) }; counts.down++;
-              if (MergeRel.test(p.rel)) state.files[p.rel].text = buf.toString('utf8');
-            } else if (p.act === 'conflict' && MergeRel.test(p.rel)) {
-              // A course record changed on both: one record with what each computer added.
+              if (Mergeable(p.rel)) state.files[p.rel].text = buf.toString('utf8');
+            } else if (p.act === 'conflict' && Mergeable(p.rel)) {
+              // A progress record changed on both: one record with what each computer did.
               const buf = await this.DriveDownload(R.id), had = state.files[p.rel];
               const parse = (t) => { try { return JSON.parse(t); } catch { return undefined; } };
               const theirs = parse(buf.toString('utf8')), mine = parse(readText(full));
               const merged = theirs === undefined ? mine : mine === undefined ? theirs : MergeJson(had && had.text ? parse(had.text) : undefined, mine, theirs);
+              // The settings that travel: newer than both, so this computer takes in the merge and the other one does too.
+              if (p.rel === SettingsRel && plainObj(merged)) merged.updated = new Date().toISOString();
               const text = JSON.stringify(merged), out = Buffer.from(text, 'utf8');
               const tmp = full + '.sumit-download'; fs.writeFileSync(tmp, out); fs.renameSync(tmp, full);
               const up = await this.DriveUpload(p.rel, out, R.id, ctx), st = fs.statSync(full);
@@ -620,6 +649,13 @@ module.exports = {
         if (conflicts.length) d.conflicts = (Array.isArray(d.conflicts) ? d.conflicts : []).concat(conflicts).slice(-20);
         this.SaveSettings();
         if (settingsChanged && typeof this.SendSettings === 'function') { try { this.SendSettings(); } catch { } }   // the page shows the new choices
+        // What came from the other computer shows at once: its lectures, its reviews, its timetable.
+        if (counts.down || counts.merged) {
+          const courses = new Set();
+          for (const p of work) { const m = /^קורסים\/([^/]+)\//.exec(p.rel); if (m) courses.add(m[1]); }
+          for (const c of courses) { try { if (typeof this.SendCourseLocal === 'function') this.SendCourseLocal(c); } catch { } }
+          for (const f of ['SendReviewSummary', 'SendTimetable']) { try { if (typeof this[f] === 'function') this[f](); } catch { } }
+        }
         this.driveLastRun = Date.now();
         return counts;
       } finally {
