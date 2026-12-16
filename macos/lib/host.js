@@ -1196,7 +1196,7 @@ function useModule(file) {
 }
 for (const f of ['ai', 'brains', 'council', 'helpers', 'moodle', 'moodle-downloads', 'new-material', 'cs24', 'lectures', 'lecture-pdf',
   'summary-queue', 'study-rendering', 'summary-book', 'course-operations', 'recordings', 'notability', 'selftest',
-  'study-policy', 'summary-share', 'summary-chat', 'flashcards', 'quiz', 'reviews', 'pomodoro', 'calendars', 'coach', 'block-plan', 'study-track', 'study-export', 'calendar-sync', 'visual', 'explainer', 'drive-sync', 'leaderboard', 'support', 'task-reminders', 'inst-logos', 'live-notes', 'moodle-news'])
+  'study-policy', 'summary-share', 'summary-chat', 'flashcards', 'quiz', 'reviews', 'pomodoro', 'calendars', 'coach', 'block-plan', 'study-track', 'study-export', 'calendar-sync', 'visual', 'explainer', 'drive-sync', 'study-status', 'leaderboard', 'support', 'task-reminders', 'inst-logos', 'live-notes', 'moodle-news'])
   useModule('./modules/' + f);
 
 module.exports = { Host };

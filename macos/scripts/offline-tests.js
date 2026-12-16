@@ -2425,6 +2425,32 @@ function fakeGoogle() {
 
 async function runDriveTests(app, root, check) {
   const D = require('../lib/modules/drive-sync');
+  {
+    const S = require('../lib/modules/study-status');
+    const now = new Date(2026, 11, 16, 8, 30);
+    const profile = {
+      courses: [{ name: 'חשמל', level: 3, hoursPerWeek: 1, examDate: '2026-12-25' }, { name: 'C', level: 2, hoursPerWeek: 2, examDate: '2027-02-01' }],
+      progress: { 'חשמל': { topics: [{ title: 'משפט תבנין', light: 'red' }, { title: 'זרמי חוג', light: 'yellow' }, { title: 'חוק אום', light: 'green' }] } },
+      plan: { weekStart: '2026-12-13', blocks: [{ day: 3, start: '17:00', minutes: 45, course: 'חשמל', goal: 'שיטת פיינמן: משפט תבנין', done: false }, { day: 1, start: '10:00', minutes: 30, course: 'C', goal: 'בוחן', done: true }] },
+    };
+    const stats = { plannedBlocks: 2, doneBlocks: 1, weekMinutes: 30, perCourse: {}, streakInfo: { current: 4, todayDone: false, freezes: 1, best: 9 },
+      lights: [{ course: 'חשמל', examDate: '2026-12-25', examDays: 9, topics: 3, green: 1, yellow: 1, red: 1, none: 0, better: 0, stale: 3, round: true }, { course: 'C', examDate: '2027-02-01', examDays: 47, topics: 0, green: 0, yellow: 0, red: 0, none: 0 }] };
+    const md = S.StatusMarkdown({ name: 'נועה', profile, stats, sparks: { total: 400, week: { earned: 120, goal: 300 }, level: { level: 3, name: 'סקרן' } }, reviews: { due: 17, overdueDays: 12, fresh: 5 },
+      tasks: [{ title: 'להגיש תרגיל 3', course: 'C', due: '2026-12-15', done: false }, { title: 'משימה-רחוקה', due: '2027-03-01', done: false }, { title: 'משימה-שהושלמה', due: '2026-12-16', done: true }],
+      news: [{ course: 'חשמל', kind: 'cancel', subject: 'ההרצאה בוטלה', text: 'אין הרצאה | ביום חמישי\nשורה', when: now.getTime() - 86400000 }, { course: 'C', kind: 'general', subject: 'הודעה-ישנה', when: now.getTime() - 30 * 86400000 }] }, now);
+    check('the status for Claude: the streak at risk, the cards due and the week',
+      /רצף: 4 ימים\. היום עוד לא נספר/.test(md) && /כרטיסי זיכרון לחזרה היום: 17 \(הוותיק מחכה 12 ימים\)/.test(md) && /1 מתוך 2 בלוקים בוצעו/.test(md));
+    check('the status names the red and yellow topics of an exam, and a dash for a course with no rated topics',
+      /אדום \(לא יודע\): משפט תבנין/.test(md) && /צהוב \(צריך עבודה\): זרמי חוג/.test(md) && /\| C \| 1\.2\.2027 \| בעוד 47 ימים \| — \| — \| — \| — \|/.test(md) && /סבב דירוג מהיר/.test(md));
+    check('the status lists today\'s block, a late task and a recent announcement, on one line each, and leaves out what is far, done or old',
+      /⏳ היום יום רביעי 16\.12\.2026 17:00/.test(md) && /✅ יום שני 14\.12\.2026/.test(md) && /⚠️ באיחור, 15\.12\.2026/.test(md) && /ביטול · ההרצאה בוטלה: אין הרצאה \/ ביום חמישי שורה/.test(md)
+        && !/משימה-רחוקה|משימה-שהושלמה|הודעה-ישנה/.test(md) && /שעה אחת בשבוע/.test(md) && /15\.12\.2026 \(אתמול\)/.test(md));
+    const oldWeek = S.StatusMarkdown({ profile: Object.assign({}, profile, { plan: { weekStart: '2026-11-22', blocks: profile.plan.blocks } }), stats: Object.assign({}, stats, { plannedBlocks: 0 }) }, now);
+    check('a plan of an earlier week is not shown as this week\'s', !/הבלוקים של השבוע/.test(oldWeek) && /לשבוע הזה עוד לא נבנו בלוקים/.test(oldWeek));
+    check('the status changes its signature only when what it says changes, not its time',
+      S.StatusSig(md) === S.StatusSig(md.replace(/בשעה 08:30/, 'בשעה 09:45')) && S.StatusSig(md) !== S.StatusSig(md.replace('17', '18')));
+    check('with no study track the status still says something useful', /מסלול הלמידה עוד לא הוגדר/.test(S.StatusMarkdown({ reviews: { due: 3 } }, now)));
+  }
   // The rules of a sync, without Drive.
   const P = (local, remote, base) => Object.fromEntries(D.SyncPlan(local, remote, base).map(p => [p.rel, p.act]));
   const x = { md5: 'x' }, y = { md5: 'y' }, z = { md5: 'z' };
@@ -2520,6 +2546,7 @@ async function runDriveTests(app, root, check) {
   const savedEnv = {}; for (const k of Object.keys(env)) { savedEnv[k] = process.env[k]; process.env[k] = env[k]; }
   const saved = { study: app.settings.studyRoot, rec: app.settings.recordingsDir, drive: app.settings.drive, send: app.Send, helper: app.settings.helperPref, gkey: app.settings.geminiKey };
   const sent = []; app.Send = (m) => sent.push(m); app.driveFast = true;
+  app.driveStatusOff = true;   // the status page for Claude has checks of its own below
   const old = Date.now() / 1000 - 3600;
   const put = (dir, rel, content) => { const f = path.join(dir, ...rel.split('/')); mkdirp(path.dirname(f)); fs.writeFileSync(f, content); fs.utimesSync(f, old, old); return f; };
   const A = path.join(root, 'drive-A'), B = path.join(root, 'drive-B');
@@ -2562,6 +2589,25 @@ async function runDriveTests(app, root, check) {
     check('the settings in Drive carry the choices but never the keys', /openai/.test(settingsFile.content.toString()) && !/SECRET-KEY/.test(settingsFile.content.toString()));
     const c2 = await app.DriveSync();
     check('a second sync with nothing changed moves nothing', c2.up === 0 && c2.down === 0 && c2.same === 4);
+
+    // "מצב הלימודים" for Claude: up as Markdown at the top of the folder, again only when it changes, never brought down.
+    {
+      app.driveStatusOff = false;
+      const keepData = app.StudyStatusData;
+      app.StudyStatusData = () => ({ name: 'נועה', tasks: [{ title: 'בלוק ראשון', due: '2099-01-01', done: false }] });
+      const before = g.uploads.multipart, c = await app.DriveSync();
+      const page = () => Array.from(g.files.values()).find(f => f.name === 'מצב הלימודים.md' && !f.trashed);
+      const top = Array.from(g.files.values()).find(f => f.appProperties.sumitRoot === '1');
+      check('the study status goes up as Markdown at the top of the SumIT folder, and is not counted as a synced file',
+        page() && page().mimeType === 'text/markdown' && page().parents[0] === top.id && /^# מצב הלימודים ב-SumIT/.test(page().content.toString()) && g.uploads.multipart === before + 1 && c.up === 0);
+      await app.DriveSync();
+      check('the study status is not sent again while it says the same', g.uploads.multipart === before + 1);
+      app.StudyStatusData = () => ({ name: 'נועה', tasks: [{ title: 'בלוק שני', due: new Date().toISOString().slice(0, 10), done: false }] });
+      await app.DriveSync();
+      check('a change in the status replaces the same file in Drive', g.uploads.multipart === before + 2 && Array.from(g.files.values()).filter(f => f.name === 'מצב הלימודים.md').length === 1 && /בלוק שני/.test(page().content.toString()));
+      check('the study status never comes down to the computer', !fileExists(path.join(A, 'מצב הלימודים.md')));
+      app.StudyStatusData = keepData; app.driveStatusOff = true;
+    }
 
     // Work files that went up before an older version skipped them: no mass delete, left in Drive, never brought down.
     const realSkip = app.DriveSkip;

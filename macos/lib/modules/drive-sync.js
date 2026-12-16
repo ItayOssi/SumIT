@@ -36,6 +36,7 @@ const Parallel = 4;                          // files moved at the same time
 const SkipFile = /^(\.DS_Store|Thumbs\.db|desktop\.ini|~\$.*|\..*\.tmp|.*\.(tmp|partial|crdownload|rendering|part|download|sumit-download))$|^\.~/i;
 const SettingsRel = '.sumit/settings-sync.json';
 const PhotoRel = '.sumit/profile.jpg';   // the profile picture travels next to the settings; settings.photo is its md5
+const StatusRel = require('./study-status').StatusName;   // "מצב הלימודים" for Claude: written here only, never brought down
 // Settings that are about the student, not about this computer: never keys, tokens, folders or window places.
 const SettingsSkip = /key|token|secret|password|dir$|root$|path|drive|window|bounds|zoom|lastupdate|install|machine|device|calsync/i;
 // Lists of records that are also about the student: their own tasks.
@@ -429,13 +430,15 @@ module.exports = {
     },
 
     // A new file (id empty) or new content for one that is there.
-    async DriveUpload(rel, buf, id, ctx) {
+    // mime: the type Drive keeps for it (the status page is text/markdown, so Claude reads it as text); else Drive's guess.
+    async DriveUpload(rel, buf, id, ctx, mime) {
       const meta = id ? {} : { name: path.posix.basename(rel), parents: [await this.DriveFolder(path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel), ctx)], appProperties: { sumit: '1' } };
+      if (mime) meta.mimeType = mime;
       const base = '/upload/drive/v3/files' + (id ? '/' + id : '');
       const method = id ? 'PATCH' : 'POST';
       if (buf.length <= SimpleUpload) {
         const boundary = 'sumit' + crypto.randomBytes(8).toString('hex');
-        const body = Buffer.concat([Buffer.from('--' + boundary + '\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + boundary + '\r\ncontent-type: application/octet-stream\r\n\r\n'), buf, Buffer.from('\r\n--' + boundary + '--')]);
+        const body = Buffer.concat([Buffer.from('--' + boundary + '\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + boundary + '\r\ncontent-type: ' + (mime ? mime + '; charset=UTF-8' : 'application/octet-stream') + '\r\n\r\n'), buf, Buffer.from('\r\n--' + boundary + '--')]);
         return this.DriveJson(base + '?uploadType=multipart&fields=id,md5Checksum', { method, headers: { 'content-type': 'multipart/related; boundary=' + boundary }, body });
       }
       const start = await this.DriveFetch(base + '?uploadType=resumable&fields=id,md5Checksum', { method, headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'application/octet-stream' }, body: JSON.stringify(meta) });
@@ -560,6 +563,7 @@ module.exports = {
         // Work files that went up before they were skipped: left alone in Drive (not deleted, not downloaded) and forgotten here.
         for (const r of Object.keys(remote.files)) if (WorkRel.test(r)) delete remote.files[r];
         for (const r of Object.keys(state.files)) if (WorkRel.test(r)) delete state.files[r];
+        const statusRemote = remote.files[StatusRel]; delete remote.files[StatusRel]; delete state.files[StatusRel];
         // A computer that joins an account takes the settings that are there first; its own go up from the next sync.
         if (!remote.files[SettingsRel] || state.files[SettingsRel]) this.DriveSettingsOut(root);
         let local = this.DriveScanLocal(root, state.files);
@@ -641,6 +645,7 @@ module.exports = {
         const worker = async () => { while (!fatal && next < work.length) await move(work[next++]); };
         await Promise.all(Array.from({ length: Math.min(Parallel, work.length) }, worker));
         if (fatal) { this.DriveSaveState(state); throw fatal; }
+        if (!this.driveStatusOff) await this.DriveStatusUp(statusRemote, ctx);
         state.root = root;
         this.DriveSaveState(state);
         const settingsChanged = this.DriveSettingsIn(root);
@@ -661,6 +666,18 @@ module.exports = {
       } finally {
         this.driveBusy = false;
       }
+    },
+
+    // The page "מצב הלימודים" at the top of the Drive folder, for Claude: up when what it says changed, or every few hours so its
+    // date stays fresh. A failure here never stops the sync.
+    async DriveStatusUp(remote, ctx) {
+      try {
+        const now = new Date(), text = this.StudyStatusMarkdown(this.StudyStatusData(now), now), sig = this.StudyStatusSig(text);
+        if (remote && !this.StudyStatusDue(sig, now.getTime())) return false;
+        await this.DriveUpload(StatusRel, Buffer.from(text, 'utf8'), remote ? remote.id : '', ctx, 'text/markdown');
+        Object.assign(this.settings.drive, { statusSig: sig, statusAt: now.toISOString() });
+        return true;
+      } catch (ex) { this.Diagnostic && this.Diagnostic('drive-status', 'upload', ex.message); return false; }
     },
 
     // From the settings page: connect, sync now, disconnect, or the state for the card.

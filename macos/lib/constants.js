@@ -6,7 +6,7 @@
 const path = require('path');
 
 module.exports = {
-  Version: '2.4.5',
+  Version: '2.5.0',
   Repo: 'Pinkel-Kinkel/SumIT',
   RepoNames: ['Pinkel-Kinkel/SumIT'],
   MacRepo: 'ItayOssi/SumIT',   // the macOS releases (tags v<version>-mac)
